@@ -82,25 +82,6 @@ Operator<dim, Number>::Operator(
     dof_handler_velocity = std::make_shared<dealii::DoFHandler<dim>>(*grid->triangulation);
   }
 
-  if(param.turbulence_model_data.is_active)
-  {
-    // Create a 1-component element with the same polynomial degree as the solution
-    fe_eddy_viscosity = create_finite_element<dim>(ElementType::Hypercube, true, 1, param.degree);
-    dof_handler_eddy_viscosity = std::make_shared<dealii::DoFHandler<dim>>(*grid->triangulation);
-
-    dealii::QGaussLobatto<dim> const check_quad(param.degree + 1);
-    auto const &                     support_points = fe_eddy_viscosity->get_unit_support_points();
-    AssertDimension(support_points.size(), check_quad.size());
-    for(unsigned int i = 0; i < support_points.size(); ++i)
-      AssertThrow(support_points[i].distance(check_quad.point(i)) < 1e-12,
-             dealii::ExcMessage(
-             "fe_eddy_viscosity's unit support points do not coincide with "
-             "quad_index_eddy_velocity (QGaussLobatto). The nodal collocation "
-             "in TurbulenceModel::cell_loop() is invalid for this deal.II "
-             "version/FE choice -- build quad_index_eddy_velocity from "
-             "fe_eddy_viscosity->get_unit_support_points() directly instead."));
-  }
-
   initialize_dof_handler_and_constraints();
 
   pcout << std::endl
@@ -207,11 +188,7 @@ template<int dim, typename Number>
 void
 Operator<dim, Number>::distribute_dofs_additional()
 {
-  // eddy viscosity of the RANS model (moves to RANS::Operator in R4)
-  if(param.turbulence_model_data.is_active)
-  {
-    dof_handler_eddy_viscosity->distribute_dofs(*fe_eddy_viscosity);
-  }
+  // no additional DoFHandlers in ConvDiff (RANS: eddy viscosity in RANS::Operator)
 }
 
 template<int dim, typename Number>
@@ -219,12 +196,8 @@ void
 Operator<dim, Number>::append_mapping_flags_additional(
   MatrixFreeData<dim, Number> & matrix_free_data) const
 {
-  // turbulence source terms of the RANS model (moves to RANS::Operator in R4)
-  if(param.turbulence_model_data.is_active)
-  {
-    matrix_free_data.append_mapping_flags(
-      Operators::TurbulenceSourceKernel<dim, Number>::get_mapping_flags());
-  }
+  // no additional mapping flags in ConvDiff
+  (void)matrix_free_data;
 }
 
 template<int dim, typename Number>
@@ -232,12 +205,8 @@ void
 Operator<dim, Number>::insert_dof_handlers_additional(
   MatrixFreeData<dim, Number> & matrix_free_data) const
 {
-  // eddy viscosity of the RANS model (moves to RANS::Operator in R4)
-  if(param.turbulence_model_data.is_active)
-  {
-    matrix_free_data.insert_dof_handler(&(*dof_handler_eddy_viscosity), get_dof_name_eddy_viscosity());
-    matrix_free_data.insert_constraint(&affine_constraints, get_dof_name_eddy_viscosity());
-  }
+  // no additional DoFHandlers in ConvDiff
+  (void)matrix_free_data;
 }
 
 template<int dim, typename Number>
@@ -245,12 +214,8 @@ void
 Operator<dim, Number>::insert_quadratures_additional(
   MatrixFreeData<dim, Number> & matrix_free_data) const
 {
-  // Gauss-Lobatto points of the eddy viscosity of the RANS model (moves to RANS::Operator in R4)
-  if(param.turbulence_model_data.is_active)
-  {
-    std::shared_ptr<dealii::Quadrature<dim>> quadrature_eddy_velocity = std::make_shared<dealii::QGaussLobatto<dim>>(param.degree + 1);
-    matrix_free_data.insert_quadrature(*quadrature_eddy_velocity, get_quad_name_eddy_velocity());
-  }
+  // no additional quadrature rules in ConvDiff
+  (void)matrix_free_data;
 }
 
 template<int dim, typename Number>
@@ -433,31 +398,13 @@ Operator<dim, Number>::setup_operators()
         get_quad_index_overintegration() :
         get_quad_index();
 
-      combined_operator[b] = std::make_shared<CombinedOperator<dim, Number>>();
+      combined_operator[b] = create_combined_operator();
       combined_operator[b]->initialize(*matrix_free,
                                       affine_constraints,
                                       combined_operator_data,
                                        convective_kernel,
                                        param.diffusive_problem() ? diffusive_kernel[b] : nullptr);
     }
-  }
-
-  // CellDirichlet: the penalty is part of the BDF combined operator only (stiff, lambda ~ 1/dt);
-  // multigrid level operators do not get lambda
-  bool has_cell_dirichlet = false;
-  for(unsigned int b = 0; b < n_blocks; ++b)
-    has_cell_dirichlet =
-      has_cell_dirichlet or not boundary_descriptor_block[b]->cell_dirichlet_bc.empty();
-
-  if(has_cell_dirichlet)
-  {
-    AssertThrow(param.problem_type == ProblemType::Unsteady and
-                  param.temporal_discretization == TemporalDiscretization::BDF,
-                dealii::ExcMessage("CellDirichlet boundary: only unsteady problems with BDF time "
-                                   "integration are implemented."));
-    AssertThrow(param.preconditioner != Preconditioner::Multigrid,
-                dealii::ExcMessage("CellDirichlet boundary: multigrid preconditioner not "
-                                   "implemented (use BlockJacobi)."));
   }
 
   // modal filter (scalar, acts on all blocks)
@@ -472,103 +419,16 @@ template<int dim, typename Number>
 void
 Operator<dim, Number>::setup_operators_additional()
 {
-  // RANS model: turbulence model, turbulent diffusion factors and turbulence source terms
-  // (moves to RANS::Operator in R4)
-  if(not param.turbulence_model_data.is_active)
-    return;
-
-  AssertThrow(not param.use_overintegration,
-              dealii::ExcMessage("Overintegration is not implemented in combination with the turbulence source terms."));
-
-  AssertThrow(param.problem_type == ProblemType::Unsteady and
-                param.temporal_discretization == TemporalDiscretization::BDF,
-              dealii::ExcMessage("Turbulence model: only unsteady problems with BDF time integration are implemented (no explicit Runge-Kutta, no steady solver)."));
-
-  // turbulence model (eddy viscosity)
-  turbulence_model_ptr->diffusivity = param.diffusivity;
-
-  turbulence_model_ptr->initialize(*matrix_free,
-                                   param.turbulence_model_data,
-                                   get_dof_index(),
-                                   get_dof_index_eddy_viscosity(),
-                                   get_dof_index_velocity(),
-                                   get_quad_index(),
-                                   get_quad_index_eddy_velocity());
-
-  // sigma_i of the turbulent diffusion, from the RANS model (Wilcox 1988: sigma* for k, sigma for
-  // omega)
-  auto const & rans_model = turbulence_model_ptr->get_eddy_viscosity_evaluator().get_model();
-
-  AssertThrow(rans_model.get_n_variables() == n_blocks,
-              dealii::ExcMessage("Number of transport variables and of RANS model variables do not match."));
-
-  std::vector<double> eddy_viscosity_factor(n_blocks, 0.0);
-  for(unsigned int b = 0; b < n_blocks; ++b)
-    eddy_viscosity_factor[b] = rans_model.get_diffusion_factor(b);
-
-  // turbulence source terms
-  TurbulenceSourceOperatorData<dim> turbulence_source_operator_data;
-  turbulence_source_operator_data.dof_index  = get_dof_index();
-  turbulence_source_operator_data.quad_index = get_quad_index();
-
-  Operators::TurbulenceSourceKernelData<dim> turbulence_source_kernel_data;
-  turbulence_source_kernel_data.dof_index                = get_dof_index();
-  turbulence_source_kernel_data.dof_index_velocity       = get_dof_index_velocity();
-  turbulence_source_kernel_data.dof_index_eddy_viscosity = get_dof_index_eddy_viscosity();
-  turbulence_source_kernel_data.turbulence_model_data    = param.turbulence_model_data;
-  turbulence_source_kernel_data.diffusivity              = param.diffusivity;
-  turbulence_source_kernel_data.k_log                    = param.turbulence_model_data.positivity_preserving_limiter[0] == PositivityPreservingLimiter::LogarithmicTransportVariable;
-  turbulence_source_kernel_data.omega_log                = param.turbulence_model_data.positivity_preserving_limiter[1] == PositivityPreservingLimiter::LogarithmicTransportVariable;
-
-  turbulence_source_kernel_data.production_implicit =
-    param.treatment_of_production == TreatmentOfProduction::Implicit;
-  turbulence_source_kernel_data.dissipation_implicit =
-    param.treatment_of_dissipation == TreatmentOfDissipation::Implicit;
-  turbulence_source_kernel_data.square_gradient_implicit =
-    param.treatment_of_square_gradient == TreatmentOfSquareGradient::Implicit;
-  turbulence_source_kernel_data.cross_diffusion_implicit =
-    turbulence_model_ptr->get_eddy_viscosity_evaluator().get_model().has_cross_diffusion() and
-    param.treatment_of_cross_diffusion == TreatmentOfCrossDiffusion::Implicit;
-  turbulence_source_kernel_data.viscosity_implicit =
-    param.treatment_of_variable_viscosity == TreatmentOfVariableViscosity::Implicit;
-
-  turbulence_source_kernel_data.eddy_viscosity_factor = eddy_viscosity_factor;
-  turbulence_source_kernel_data.IP_factor             = param.IP_factor;
-
-  turbulence_source_kernel_data.bc = boundary_descriptor_block;
-
-  turbulence_source_kernel = std::make_shared<Operators::TurbulenceSourceKernel<dim, Number>>();
-  turbulence_source_kernel->turbulence_model_ptr = turbulence_model_ptr;
-  turbulence_source_kernel->reinit(*matrix_free, turbulence_source_kernel_data, get_quad_index());
-
-  turbulence_source_operator.initialize(*matrix_free,
-                                        turbulence_source_operator_data,
-                                        turbulence_source_kernel);
+  // no additional operators in ConvDiff (RANS: turbulence model and turbulence source terms)
 }
 
 template<int dim, typename Number>
 std::shared_ptr<PreconditionerBase<Number>>
 Operator<dim, Number>::create_block_jacobi_preconditioner_additional(unsigned int const block) const
 {
-  // RANS model: matrix-free block Jacobi that includes the turbulence Newton_Implicit terms (no
-  // matrices); moves to RANS::Operator in R4
-  bool const use_turbulence_block_jacobi =
-    param.implement_block_diagonal_preconditioner_matrix_free and
-    param.turbulence_model_data.is_active and turbulence_source_operator.has_implicit_terms();
-
-  if(not use_turbulence_block_jacobi)
-    return nullptr;
-
-  Elementwise::IterativeSolverData solver_data;
-  solver_data.solver_type = param.solver_block_diagonal;
-  solver_data.solver_data = param.solver_data_block_diagonal;
-
-  return std::make_shared<TurbulenceBlockJacobiPreconditioner<dim, Number>>(
-    *combined_operator[block],
-    turbulence_source_operator,
-    block,
-    param.preconditioner_block_diagonal,
-    solver_data);
+  // no additional block Jacobi preconditioner in ConvDiff: block Jacobi of the combined operator
+  (void)block;
+  return nullptr;
 }
 
 template<int dim, typename Number>
@@ -842,7 +702,9 @@ template<int dim, typename Number>
 void
 Operator<dim, Number>::initialize_dof_vector_eddy_viscosity(VectorType & eddy_viscosity) const
 {
-  matrix_free->initialize_dof_vector(eddy_viscosity, get_dof_index_eddy_viscosity());
+  (void)eddy_viscosity;
+  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R6/R8
+  AssertThrow(false, dealii::ExcMessage("initialize_dof_vector_eddy_viscosity(): only in RANS::Operator."));
 }
 
 template<int dim, typename Number>
@@ -1060,20 +922,24 @@ template<int dim, typename Number>
 void
 Operator<dim, Number>::set_velocity_additional(VectorType const & velocity)
 {
-  // RANS model: velocity of the turbulence model; moves to RANS::Operator in R4
-  if(param.turbulence_model_data.is_active)
-  {
-    turbulence_model_ptr->set_velocity_ptr(velocity);
-  }
+  // no additional velocity users in ConvDiff (RANS: turbulence model)
+  (void)velocity;
 }
 
 template<int dim, typename Number>
 void
 Operator<dim, Number>::rhs_add_cell_dirichlet(BlockVectorType & dst) const
 {
-  // time of the combined operators: set by rhs() just before
-  for(unsigned int b = 0; b < combined_operator.size(); ++b)
-    combined_operator[b]->rhs_add_cell_dirichlet(dst.block(b));
+  // no CellDirichlet boundaries in ConvDiff (RANS: RANS::Operator); called every time step by
+  // TimeIntBDF
+  (void)dst;
+}
+
+template<int dim, typename Number>
+std::shared_ptr<CombinedOperator<dim, Number>>
+Operator<dim, Number>::create_combined_operator() const
+{
+  return std::make_shared<CombinedOperator<dim, Number>>();
 }
 
 template<int dim, typename Number>
@@ -1084,20 +950,13 @@ Operator<dim, Number>::rhs_add_turbulence(BlockVectorType &       dst,
                                           double const            time,
                                           VectorType const *      velocity) const
 {
-  AssertThrow(param.turbulence_model_data.is_active,
-              dealii::ExcMessage("Turbulence model is not active."));
-  AssertThrow(velocity != nullptr and velocity->size() > 0,
-              dealii::ExcMessage("Turbulence model: the velocity field is not initialized."));
-
-  turbulence_source_operator.set_velocity_ptr(*velocity);
-
-  // terms treated Explicit, at the previous time step Q^n
-  turbulence_source_operator.evaluate_add_explicit(dst, solution_n, time_n);
-
-  // terms treated Implicit, linearized at Q^n: Newton_Explicit + J(Q^n) Q^n, since the unknown of
-  // the linear system is Q^{n+1} = Q^n + dQ (J(Q^n) Q^{n+1} is applied in vmult())
-  turbulence_source_operator.evaluate_add_newton_explicit(dst, solution_n, time);
-  turbulence_source_operator.apply_add_newton_implicit(dst, solution_n);
+  (void)dst;
+  (void)solution_n;
+  (void)time_n;
+  (void)time;
+  (void)velocity;
+  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5
+  AssertThrow(false, dealii::ExcMessage("rhs_add_turbulence(): only in RANS::Operator."));
 }
 
 template<int dim, typename Number>
@@ -1107,10 +966,12 @@ Operator<dim, Number>::evaluate_add_turbulence_explicit(BlockVectorType &       
                                                         double const            time_n,
                                                         VectorType const *      velocity) const
 {
-  AssertThrow(velocity != nullptr, dealii::ExcMessage("velocity pointer is not initialized."));
-
-  turbulence_source_operator.set_velocity_ptr(*velocity);
-  turbulence_source_operator.evaluate_add_explicit(dst, solution_n, time_n);
+  (void)dst;
+  (void)solution_n;
+  (void)time_n;
+  (void)velocity;
+  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5
+  AssertThrow(false, dealii::ExcMessage("evaluate_add_turbulence_explicit(): only in RANS::Operator."));
 }
 
 template<int dim, typename Number>
@@ -1120,10 +981,12 @@ Operator<dim, Number>::evaluate_add_turbulence_newton_explicit(BlockVectorType &
                                                                double const            time,
                                                                VectorType const * velocity) const
 {
-  AssertThrow(velocity != nullptr, dealii::ExcMessage("velocity pointer is not initialized."));
-
-  turbulence_source_operator.set_velocity_ptr(*velocity);
-  turbulence_source_operator.evaluate_add_newton_explicit(dst, solution, time);
+  (void)dst;
+  (void)solution;
+  (void)time;
+  (void)velocity;
+  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5
+  AssertThrow(false, dealii::ExcMessage("evaluate_add_turbulence_newton_explicit(): only in RANS::Operator."));
 }
 
 template<int dim, typename Number>
@@ -1834,40 +1697,8 @@ template<int dim, typename Number>
 void
 Operator<dim, Number>::vmult(BlockVectorType & dst, BlockVectorType const & src) const
 {
-#ifdef EXADG_PROFILE
-  auto t_prof = SectionProfile::Clock::now();
-#endif
-
-  // enrichment of RANS variables: operator restricted to W_tilde in range(P), P J P
-  BlockVectorType const * src_operator = &src;
-  BlockVectorType         src_projected;
-  if(function_enrichment_rans)
-  {
-    src_projected = src;
-    apply_enrichment_projector(src_projected);
-    src_operator = &src_projected;
-  }
-
-  // block-diagonal part: operator of each transport variable acting on its own block
-  vmult_transport_variables(dst, *src_operator);
-
-  // enrichment of RANS variables: block mass on the enriched cells
-  apply_add_enriched_mass_correction(dst, *src_operator);
-
-#ifdef EXADG_PROFILE
-  SectionProfile::lap("scal 3b vmult: conv-diff operator", t_prof);
-#endif
-
-  // Newton_Implicit part of the turbulence terms treated Implicit
-  if(param.turbulence_model_data.is_active)
-    turbulence_source_operator.apply_add_newton_implicit(dst, *src_operator);
-
-  // enrichment of RANS variables: W_tilde rows in range(P)
-  apply_enrichment_projector(dst);
-
-#ifdef EXADG_PROFILE
-  SectionProfile::lap("scal 3c vmult: turbulence Jacobian", t_prof);
-#endif
+  // transport variables only; RANS::Operator adds the turbulence and enrichment terms
+  vmult_transport_variables(dst, src);
 }
 
 template<int dim, typename Number>
@@ -1988,7 +1819,9 @@ template<int dim, typename Number>
 dealii::DoFHandler<dim> const &
 Operator<dim, Number>::get_dof_handler_eddy_viscosity() const
 {
-  return matrix_free_data->get_dof_handler(get_dof_name_eddy_viscosity());
+  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R6/R8
+  AssertThrow(false, dealii::ExcMessage("get_dof_handler_eddy_viscosity(): only in RANS::Operator."));
+  return dof_handler;
 }
 
 template<int dim, typename Number>
@@ -2037,7 +1870,9 @@ template<int dim, typename Number>
 std::string
 Operator<dim, Number>::get_quad_name_eddy_velocity() const
 {
-  return field + quad_index_eddy_velocity;
+  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R4/R5
+  AssertThrow(false, dealii::ExcMessage("get_quad_name_eddy_velocity(): only in RANS::Operator."));
+  return "";
 }
 
 template<int dim, typename Number>
@@ -2096,7 +1931,9 @@ template<int dim, typename Number>
 unsigned int
 Operator<dim, Number>::get_quad_index_eddy_velocity() const
 {
-  return matrix_free_data->get_quad_index(field + quad_index_eddy_velocity);
+  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R4/R5
+  AssertThrow(false, dealii::ExcMessage("get_quad_index_eddy_velocity(): only in RANS::Operator."));
+  return 0;
 }
 
 template<int dim, typename Number>
@@ -2157,41 +1994,19 @@ void
 Operator<dim, Number>::update_eddy_viscosity(BlockVectorType const & src,
                                              VectorType const * velocity) const
 {
-  AssertThrow(param.diffusive_problem(),
-              dealii::ExcMessage("Updating viscosity reasonable for diffusive problem"));
-
-  if(param.turbulence_model_data.is_active)
-  {
-    if (velocity != nullptr) 
-    {
-      turbulence_model_ptr->set_velocity_ptr(*velocity);
-    }
-
-    // enrichment of RANS variables: W_node = W_bar_node + (psi W_tilde)_node on enriched cells
-    if(function_enrichment_rans)
-    {
-      unsigned int const n_enriched = function_enrichment_rans->n_variables();
-      enrichment_nodal.resize(n_enriched);
-      for(unsigned int i = 0; i < n_enriched; ++i)
-      {
-        matrix_free->initialize_dof_vector(enrichment_nodal[i], get_dof_index());
-        function_enrichment_rans->compute_enrichment_nodal(i,
-                                                           enrichment_nodal[i],
-                                                           src.block(n_blocks + i));
-        turbulence_model_ptr->set_enrichment_nodal(function_enrichment_rans->get_rans_index(i),
-                                                   &enrichment_nodal[i]);
-      }
-    }
-
-    turbulence_model_ptr->set_viscosity(src);
-  }
+  (void)src;
+  (void)velocity;
+  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5
+  AssertThrow(false, dealii::ExcMessage("update_eddy_viscosity(): only in RANS::Operator."));
 }
 
 template<int dim, typename Number>
 void
 Operator<dim, Number>::get_eddy_viscosity(VectorType & dst) const
 {
-  turbulence_model_ptr->get_eddy_viscosity(dst);
+  (void)dst;
+  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R6/R8
+  AssertThrow(false, dealii::ExcMessage("get_eddy_viscosity(): only in RANS::Operator."));
 }
 
 template<int dim, typename Number>
@@ -2200,10 +2015,6 @@ Operator<dim, Number>::set_function_enrichment_rans(
   std::shared_ptr<FunctionEnrichmentRANS<dim, Number>> function_enrichment_rans_in)
 {
   function_enrichment_rans = function_enrichment_rans_in;
-
-  // source terms of the enriched wall cells
-  if(param.turbulence_model_data.is_active)
-    turbulence_source_operator.set_function_enrichment_rans(function_enrichment_rans);
 
   if(function_enrichment_rans)
   {
@@ -2241,9 +2052,9 @@ template<int dim, typename Number>
 void
 Operator<dim, Number>::set_eddy_viscosity_wall_law(VectorType const & eddy_viscosity_wall_law) const
 {
-  AssertThrow(turbulence_source_kernel != nullptr,
-              dealii::ExcMessage("set_eddy_viscosity_wall_law: no turbulence source terms."));
-  turbulence_source_kernel->set_eddy_viscosity_wall_law_ptr(eddy_viscosity_wall_law);
+  (void)eddy_viscosity_wall_law;
+  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R8
+  AssertThrow(false, dealii::ExcMessage("set_eddy_viscosity_wall_law(): only in RANS::Operator."));
 }
 
 template<int dim, typename Number>
@@ -2252,10 +2063,10 @@ Operator<dim, Number>::set_tke_production_from_wall_law(
   VectorType const & tke_production_from_wall_law,
   VectorType const & wall_cell_indicator) const
 {
-  AssertThrow(turbulence_source_kernel != nullptr,
-              dealii::ExcMessage("set_tke_production_from_wall_law: no turbulence source terms."));
-  turbulence_source_kernel->set_tke_production_from_wall_law_ptr(tke_production_from_wall_law,
-                                                                 wall_cell_indicator);
+  (void)tke_production_from_wall_law;
+  (void)wall_cell_indicator;
+  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R8
+  AssertThrow(false, dealii::ExcMessage("set_tke_production_from_wall_law(): only in RANS::Operator."));
 }
 
 template<int dim, typename Number>
@@ -2263,23 +2074,28 @@ void
 Operator<dim, Number>::set_velocity_gradient_enriched(std::vector<VectorType> const & velocity_gradient,
                                                       VectorType const &              indicator) const
 {
-  AssertThrow(turbulence_source_kernel != nullptr,
-              dealii::ExcMessage("set_velocity_gradient_enriched: no turbulence source terms."));
-  turbulence_source_kernel->set_velocity_gradient_enriched_ptr(velocity_gradient, indicator);
+  (void)velocity_gradient;
+  (void)indicator;
+  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R8
+  AssertThrow(false, dealii::ExcMessage("set_velocity_gradient_enriched(): only in RANS::Operator."));
 }
 
 template<int dim, typename Number>
 std::string
 Operator<dim, Number>::get_dof_name_eddy_viscosity() const
 {
-  return dof_index_eddy_viscosity;
+  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5-R8
+  AssertThrow(false, dealii::ExcMessage("get_dof_name_eddy_viscosity(): only in RANS::Operator."));
+  return "";
 }
 
 template<int dim, typename Number>
 unsigned int
 Operator<dim, Number>::get_dof_index_eddy_viscosity() const
 {
-  return matrix_free_data->get_dof_index(get_dof_name_eddy_viscosity());
+  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5-R8
+  AssertThrow(false, dealii::ExcMessage("get_dof_index_eddy_viscosity(): only in RANS::Operator."));
+  return 0;
 }
 
 template<int dim, typename Number>
@@ -2287,7 +2103,10 @@ void
 Operator<dim, Number>::get_turbulent_kinetic_energy(VectorType & dst,
                                                     BlockVectorType const & solution) const
 {
-  turbulence_model_ptr->get_turbulent_kinetic_energy(dst, solution);
+  (void)dst;
+  (void)solution;
+  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R8
+  AssertThrow(false, dealii::ExcMessage("get_turbulent_kinetic_energy(): only in RANS::Operator."));
 }
 
 template<int dim, typename Number>
@@ -2297,13 +2116,11 @@ Operator<dim, Number>::update_time_step_size(double const dt,
                                              double const end_time,
                                              double const time_step_number) const
 {
-  if(param.turbulence_model_data.is_active)
-    turbulence_source_operator.set_time_step_size(dt, time, end_time, time_step_number);
-
-  // CellDirichlet: lambda = cell_dirichlet_penalty_factor / dt, the same in rhs_add_cell_dirichlet()
-  // (called after this function) and in the residual / linear system of this time step
-  for(unsigned int b = 0; b < combined_operator.size(); ++b)
-    combined_operator[b]->set_cell_dirichlet_penalty(param.cell_dirichlet_penalty_factor / dt);
+  // nothing to do in ConvDiff (RANS: turbulence source terms and CellDirichlet penalty)
+  (void)dt;
+  (void)time;
+  (void)end_time;
+  (void)time_step_number;
 }
 
 template<int dim, typename Number>
@@ -2318,10 +2135,7 @@ template<int dim, typename Number>
 void
 Operator<dim, Number>::enforce_positivity(BlockVectorType & solution) const
 {
-  if(param.turbulence_model_data.is_active)
-  {
-    turbulence_model_ptr->enforce_positivity(solution);
-  }
+  (void)solution;
 }
 
 template class Operator<2, float>;

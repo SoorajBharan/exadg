@@ -33,7 +33,6 @@ namespace ExaDG
 {
 namespace RANS
 {
-using ConvDiff::CombinedOperator;
 /*
  * Elementwise operator of variable "block" for the matrix-free block Jacobi preconditioner:
  * element block of the combined operator (mass, convection, molecular diffusion: cell and own
@@ -46,7 +45,7 @@ class TurbulenceElementwiseOperator
 public:
   typedef dealii::VectorizedArray<Number> scalar;
 
-  TurbulenceElementwiseOperator(CombinedOperator<dim, Number> const &         combined_operator_in,
+  TurbulenceElementwiseOperator(ConvDiff::CombinedOperator<dim, Number> const &         combined_operator_in,
                                 TurbulenceSourceOperator<dim, Number> const & turbulence_operator_in,
                                 unsigned int const                            block_in)
     : combined_operator(combined_operator_in),
@@ -100,7 +99,7 @@ public:
   }
 
 private:
-  CombinedOperator<dim, Number> const &         combined_operator;
+  ConvDiff::CombinedOperator<dim, Number> const &         combined_operator;
   TurbulenceSourceOperator<dim, Number> const & turbulence_operator;
 
   // variable (block of the BlockVector) of this preconditioner
@@ -128,7 +127,7 @@ public:
     ElementwiseSolver;
 
   TurbulenceBlockJacobiPreconditioner(
-    CombinedOperator<dim, Number> const &         combined_operator,
+    ConvDiff::CombinedOperator<dim, Number> const &         combined_operator,
     TurbulenceSourceOperator<dim, Number> const & turbulence_operator,
     unsigned int const                            block,
     Elementwise::Preconditioner const             preconditioner_type,

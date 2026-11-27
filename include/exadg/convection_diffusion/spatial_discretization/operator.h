@@ -124,7 +124,7 @@ public:
   virtual void
   initialize_dof_vector(BlockVectorType & src) const override;
 
-  void
+  virtual void
   initialize_dof_vector_eddy_viscosity(VectorType & src) const;
 
   /*
@@ -196,7 +196,7 @@ public:
    * J(Q^n) Q^n. time_n: time of the Dirichlet values of the explicit turbulent diffusion, time:
    * t^{n+1}. J(Q^n) Q^{n+1} is applied in vmult().
    */
-  void
+  virtual void
   rhs_add_turbulence(BlockVectorType &       dst,
                      BlockVectorType const & solution_n,
                      double const            time_n,
@@ -208,14 +208,14 @@ public:
    * lambda = cell_dirichlet_penalty_factor / dt and t of update_time_step_size() / rhs() of this
    * time step. Called once per time step at t_{n+1}, after rhs().
    */
-  void
+  virtual void
   rhs_add_cell_dirichlet(BlockVectorType & dst) const;
 
   /*
    * Newton solver: dst += right-hand side of the turbulence terms treated Explicit, at the previous
    * time step solution_n. Call once per time step, before evaluate_add_turbulence_newton_explicit().
    */
-  void
+  virtual void
   evaluate_add_turbulence_explicit(BlockVectorType &       dst,
                                    BlockVectorType const & solution_n,
                                    double const            time_n,
@@ -226,7 +226,7 @@ public:
    * treated Implicit, at solution (the Newton iterate). solution becomes the linearization point of
    * vmult().
    */
-  void
+  virtual void
   evaluate_add_turbulence_newton_explicit(BlockVectorType &       dst,
                                           BlockVectorType const & solution,
                                           double const            time,
@@ -325,20 +325,27 @@ public:
 #ifdef EXADG_DEBUG
   // diagnostics: dst += Newton_Implicit part of one group of turbulence terms applied to src
   // (TurbulenceSourceOperator::apply_add_newton_implicit_part)
-  void
+  virtual void
   apply_add_turbulence_jacobian_part(BlockVectorType &       dst,
                                      BlockVectorType const & src,
                                      unsigned int const      part) const
   {
-    turbulence_source_operator.apply_add_newton_implicit_part(dst, src, part);
+    (void)dst;
+    (void)src;
+    (void)part;
+    // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5
+    AssertThrow(false, dealii::ExcMessage("apply_add_turbulence_jacobian_part(): only in RANS::Operator."));
   }
 
   // diagnostics: term balance of the enriched wall cells at the x stations, printed by the next
   // evaluation of the turbulence terms (TurbulenceSourceOperator::request_omega_balance)
-  void
+  virtual void
   request_omega_balance(std::vector<double> const & x_stations, unsigned int const time_step) const
   {
-    turbulence_source_operator.request_omega_balance(x_stations, time_step);
+    (void)x_stations;
+    (void)time_step;
+    // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5
+    AssertThrow(false, dealii::ExcMessage("request_omega_balance(): only in RANS::Operator."));
   }
 #endif
 
@@ -457,7 +464,7 @@ public:
   dealii::DoFHandler<dim> const &
   get_dof_handler_velocity() const;
 
-  dealii::DoFHandler<dim> const &
+  virtual dealii::DoFHandler<dim> const &
   get_dof_handler_eddy_viscosity() const;
 
   dealii::types::global_dof_index
@@ -478,31 +485,31 @@ public:
   dealii::AffineConstraints<Number> const &
   get_constraints() const;
 
-  void
+  virtual void
   update_eddy_viscosity(BlockVectorType const & src,
                         VectorType const * velocity = nullptr) const;
 
-  void
+  virtual void
   get_eddy_viscosity(VectorType & dst) const;
 
   // wall model: upper bound of the eddy viscosity in the turbulence source terms
-  void
+  virtual void
   set_eddy_viscosity_wall_law(VectorType const & eddy_viscosity_wall_law) const;
 
-  void
+  virtual void
   set_tke_production_from_wall_law(VectorType const & tke_production_from_wall_law,
                                    VectorType const & wall_cell_indicator) const;
 
   // wall model: exact velocity gradient of the enriched cells (dim*dim fields) and its indicator,
   // on the eddy viscosity DoFHandler; replaces the gradient of the velocity field in the cell terms
   // of the turbulence source terms where indicator = 1
-  void
+  virtual void
   set_velocity_gradient_enriched(std::vector<VectorType> const & velocity_gradient,
                                  VectorType const &              indicator) const;
 
   // wall model: enrichment of RANS variables in the wall cells (omega_h = omega_bar + psi_omega
   // omega_tilde); set by the driver after setup(), before the DoF vectors are initialized
-  void
+  virtual void
   set_function_enrichment_rans(
     std::shared_ptr<FunctionEnrichmentRANS<dim, Number>> function_enrichment_rans_in);
 
@@ -513,13 +520,13 @@ public:
   /*
    * Dof index for eddy viscosity (in case of turbulence model with eddy viscosity).
    */
-  std::string
+  virtual std::string
   get_dof_name_eddy_viscosity() const;
 
-  unsigned int
+  virtual unsigned int
   get_dof_index_eddy_viscosity() const;
 
-  void
+  virtual void
   get_turbulent_kinetic_energy(VectorType & dst, BlockVectorType const & solution) const;
 
   virtual void
@@ -531,7 +538,7 @@ public:
   void
   apply_modal_filter(BlockVectorType & solution) const;
 
-  void
+  virtual void
   enforce_positivity(BlockVectorType & solution) const;
 
 protected:
@@ -572,7 +579,10 @@ protected:
   void
   vmult_transport_variables(BlockVectorType & dst, BlockVectorType const & src) const;
 
-private:
+  virtual std::shared_ptr<CombinedOperator<dim, Number>>
+  create_combined_operator() const;
+
+protected:
   void
   do_setup();
 
@@ -612,7 +622,7 @@ private:
   std::string
   get_dof_name_velocity() const;
 
-  std::string
+  virtual std::string
   get_quad_name_eddy_velocity() const;
 
   /*
@@ -624,7 +634,7 @@ private:
   unsigned int
   get_quad_index_overintegration() const;
 
-  unsigned int
+  virtual unsigned int
   get_quad_index_eddy_velocity() const;
 
   /*
@@ -686,12 +696,6 @@ private:
   std::shared_ptr<dealii::DoFHandler<dim>>    dof_handler_velocity;
 
   /*
-   * Eddy viscosity field.
-   */
-  std::shared_ptr<dealii::FiniteElement<dim>> fe_eddy_viscosity;
-  std::shared_ptr<dealii::DoFHandler<dim>>    dof_handler_eddy_viscosity;
-
-  /*
    * Enrichment of RANS variables in the wall cells (nullptr: none).
    */
   std::shared_ptr<FunctionEnrichmentRANS<dim, Number>> function_enrichment_rans;
@@ -747,11 +751,9 @@ private:
 
   std::string const dof_index_std      = "conv_diff";
   std::string const dof_index_velocity = "conv_diff_velocity";
-  std::string const dof_index_eddy_viscosity = "eddy_viscosity";
 
   std::string const quad_index_std             = "conv_diff";
   std::string const quad_index_overintegration = "conv_diff_overintegration";
-  std::string const quad_index_eddy_velocity   = "conv_diff_eddy_velocity";
 
   std::string dof_index_velocity_external;
 
@@ -780,9 +782,6 @@ private:
   MassOperator<dim, 1, Number>        mass_operator;
   InverseMassOperator<dim, 1, Number> inverse_mass_operator;
 
-  std::shared_ptr<Operators::TurbulenceSourceKernel<dim, Number>>  turbulence_source_kernel;
-  TurbulenceSourceOperator<dim, Number>            turbulence_source_operator;
-
   /*
    * Combined operator.
    */
@@ -806,11 +805,6 @@ private:
    * Output to screen.
    */
   dealii::ConditionalOStream pcout;
-
-  /*
-   * Turbulence models.
-   */
-  std::shared_ptr<TurbulenceModel<dim, Number>> turbulence_model_ptr = std::make_shared<TurbulenceModel<dim, Number>>();
 
   /*
    * Modal Filter

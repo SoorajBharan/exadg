@@ -158,15 +158,32 @@ Driver<dim, Number>::setup()
   // initialize convection-diffusion operator
   for(unsigned int i = 0; i < n_scalars; ++i)
   {
-    scalar_operator[i] = std::make_shared<ConvDiff::Operator<dim, Number>>(
-      grid,
-      dynamic_mapping,
-      ale ? ale_multigrid_mappings : multigrid_mappings,
-      application->scalars[i]->get_boundary_descriptor(),
-      application->scalars[i]->get_field_functions(),
-      application->scalars[i]->get_parameters(),
-      "scalar" + std::to_string(i),
-      mpi_comm);
+    // RANS scalar (active turbulence model): RANS::Operator, otherwise ConvDiff::Operator; both
+    // are used through the ConvDiff::Operator interface
+    if(application->scalars[i]->get_parameters().turbulence_model_data.is_active)
+    {
+      scalar_operator[i] = std::make_shared<RANS::Operator<dim, Number>>(
+        grid,
+        dynamic_mapping,
+        ale ? ale_multigrid_mappings : multigrid_mappings,
+        application->scalars[i]->get_boundary_descriptor(),
+        application->scalars[i]->get_field_functions(),
+        application->scalars[i]->get_parameters(),
+        "scalar" + std::to_string(i),
+        mpi_comm);
+    }
+    else
+    {
+      scalar_operator[i] = std::make_shared<ConvDiff::Operator<dim, Number>>(
+        grid,
+        dynamic_mapping,
+        ale ? ale_multigrid_mappings : multigrid_mappings,
+        application->scalars[i]->get_boundary_descriptor(),
+        application->scalars[i]->get_field_functions(),
+        application->scalars[i]->get_parameters(),
+        "scalar" + std::to_string(i),
+        mpi_comm);
+    }
   }
 
   // initialize matrix_free (one object for the fluid and all scalars)
