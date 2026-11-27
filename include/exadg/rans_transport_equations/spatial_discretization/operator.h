@@ -24,6 +24,7 @@
 
 // ExaDG
 #include <exadg/convection_diffusion/spatial_discretization/operator.h>
+#include <exadg/operators/wall_modelling/function_enrichment_rans.h>
 #include <exadg/rans_transport_equations/spatial_discretization/operators/combined_operator.h>
 
 namespace ExaDG
@@ -47,6 +48,11 @@ private:
   typedef dealii::LinearAlgebra::distributed::Vector<Number> VectorType;
 
   typedef dealii::LinearAlgebra::distributed::BlockVector<Number> BlockVectorType;
+
+  typedef Operator<dim, Number> This;
+
+  typedef dealii::VectorizedArray<Number> scalar;
+  typedef dealii::Tensor<1, dim, scalar>  vector;
 
 public:
   Operator(std::shared_ptr<Grid<dim> const>                      grid,
@@ -103,6 +109,59 @@ public:
   void
   vmult(BlockVectorType & dst, BlockVectorType const & src) const override;
 
+  // mass operator; with enrichment of RANS variables the 2x2 block mass on the enriched cells
+  void
+  apply_mass_operator(BlockVectorType & dst, BlockVectorType const & src) const override;
+
+  void
+  apply_mass_operator_add(BlockVectorType & dst, BlockVectorType const & src) const override;
+
+  // inverse mass operator; with enrichment of RANS variables the block inverse (thesis Eqs.
+  // (6.16), (6.17)) on the enriched cells. dst and src may be the same vector.
+  void
+  apply_inverse_mass_operator(BlockVectorType & dst, BlockVectorType const & src) const override;
+
+  // blocks of the RANS variables, plus one block W_tilde per enriched variable
+  void
+  initialize_dof_vector(BlockVectorType & src) const override;
+
+  /*
+   * Enrichment of RANS variables: re-expresses a stored solution W_bar + psi_old W_tilde in the
+   * space with the current psi (L2 projection on the enriched cells, after
+   * FunctionEnrichmentRANS::update()); identity on all other cells.
+   */
+  void
+  project_enrichment_history(BlockVectorType & solution) const override;
+
+  /*
+   * Enrichment of RANS variables, initial values: on the enriched cells the enriched variables
+   * become the L2 projection of the wall law (u_tau of the fluid) onto the enriched space
+   * (W_bar, W_tilde); all other cells and variables unchanged.
+   */
+  void
+  initialize_enrichment(BlockVectorType & solution) const override;
+
+  /*
+   * Enrichment of RANS variables: W_tilde blocks -> projector P onto the well-posed enrichment
+   * modes (FunctionEnrichmentRANS); the linear systems are solved on W_tilde in range(P). No-op
+   * without enrichment.
+   */
+  void
+  apply_enrichment_projector(BlockVectorType & vector) const override;
+
+  // enrichment of RANS variables: k of the RANS solution (block 0) to FunctionEnrichmentRANS (k+
+  // and wall distance of the wall cells, k criterion of the omega enrichment)
+  void
+  set_enrichment_turbulent_kinetic_energy(BlockVectorType const & solution) const override;
+
+  /*
+   * Output (VTU, line plots): dst = src, with the enriched RANS block replaced by its total
+   * field at the nodes, omega_bar + psi_omega omega_tilde (or W_bar + psi_omega W_tilde), on the
+   * enriched cells. Without enrichment dst = src.
+   */
+  void
+  get_solution_for_output(BlockVectorType & dst, BlockVectorType const & src) const override;
+
   void
   update_eddy_viscosity(BlockVectorType const & src,
                         VectorType const *      velocity = nullptr) const override;
@@ -129,6 +188,10 @@ public:
   set_function_enrichment_rans(
     std::shared_ptr<FunctionEnrichmentRANS<dim, Number>> function_enrichment_rans_in) override;
 
+  // nullptr: no enrichment of RANS variables
+  std::shared_ptr<FunctionEnrichmentRANS<dim, Number>>
+  get_function_enrichment_rans() const override;
+
   void
   update_time_step_size(double const dt,
                         double const time,
@@ -150,6 +213,12 @@ public:
   void
   request_omega_balance(std::vector<double> const & x_stations,
                         unsigned int const          time_step) const override;
+
+  // diagnostics of the wall layer of every enriched variable
+  // (FunctionEnrichmentRANS::print_wall_diagnostics)
+  void
+  print_enrichment_wall_diagnostics(BlockVectorType const & solution,
+                                    unsigned int const      time_step_number) const override;
 #endif
 
 protected:
@@ -188,9 +257,63 @@ protected:
   std::shared_ptr<ConvDiff::CombinedOperator<dim, Number>>
   create_combined_operator() const override;
 
+  void
+  evaluate_convective_term_additional(BlockVectorType &       dst,
+                                      BlockVectorType const & src,
+                                      double const            time) const override;
+
+  // enrichment blocks: set to zero (rhs() overwrites dst; no boundary or source terms of their own)
+  void
+  rhs_additional(BlockVectorType & dst, double const time) const override;
+
+  // enrichment of RANS variables: block mass on the enriched cells
+  void
+  apply_add_additional(BlockVectorType & dst, BlockVectorType const & src) const override;
+
 private:
   std::shared_ptr<CombinedOperator<dim, Number>>
   get_combined_operator(unsigned int const block) const;
+
+  /*
+   * Enrichment of RANS variables, conv-diff operator: mass term of the enriched variables with
+   * the block mass on the enriched cells, dst.block(r) += f (M_block - M) src (enriched cells),
+   * dst.block(n_blocks + i) = f M_block src (psi v_tilde rows), f = scaling factor of the mass
+   */
+  void
+  apply_add_enriched_mass_correction(BlockVectorType & dst, BlockVectorType const & src) const;
+
+  /*
+   * Enrichment of RANS variables, preconditioner of the W_tilde blocks: dst = (1/f) S^+ src, the
+   * W_tilde part of the block inverse mass for a zero bar part (f = scaling factor of the mass)
+   */
+  void
+  apply_enrichment_preconditioner(BlockVectorType & dst, BlockVectorType const & src) const;
+
+  void
+  cell_loop_convective_enriched(dealii::MatrixFree<dim, Number> const &       matrix_free,
+                                std::vector<VectorType> &                     dst,
+                                BlockVectorType const &                       src,
+                                std::pair<unsigned int, unsigned int> const & cell_range) const;
+
+  void
+  face_loop_convective_enriched(dealii::MatrixFree<dim, Number> const &       matrix_free,
+                                std::vector<VectorType> &                     dst,
+                                BlockVectorType const &                       src,
+                                std::pair<unsigned int, unsigned int> const & face_range) const;
+
+  void
+  boundary_face_loop_convective_enriched(
+    dealii::MatrixFree<dim, Number> const &       matrix_free,
+    std::vector<VectorType> &                     dst,
+    BlockVectorType const &                       src,
+    std::pair<unsigned int, unsigned int> const & face_range) const;
+
+  // numerical flux of the convective term (DivergenceFormulation), as ExaDG's ConvectiveKernel
+  scalar
+  convective_flux_enriched(scalar const & value_m,
+                           scalar const & value_p,
+                           scalar const & normal_velocity_m,
+                           scalar const & normal_velocity_p) const;
 
   /*
    * Eddy viscosity field.
@@ -209,6 +332,11 @@ private:
 
   std::shared_ptr<Operators::TurbulenceSourceKernel<dim, Number>> turbulence_source_kernel;
   TurbulenceSourceOperator<dim, Number>                           turbulence_source_operator;
+  mutable unsigned int variable_convective_enriched = 0;
+  mutable double       time_convective_enriched     = 0.0;
+  mutable std::vector<VectorType> enrichment_nodal;
+
+  std::shared_ptr<FunctionEnrichmentRANS<dim, Number>> function_enrichment_rans;
 };
 
 } // namespace RANS

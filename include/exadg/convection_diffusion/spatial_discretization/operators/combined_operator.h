@@ -110,14 +110,6 @@ public:
   void
   set_scaling_factor_mass_operator(Number const & scaling_factor);
 
-  /*
-   * Enrichment of RANS variables: the molecular diffusion is switched off on the cells for which
-   * masked(global active cell index) is true (enriched wall cells) and on their faces; there it is
-   * part of the enriched turbulence terms (TurbulenceSourceOperator::evaluate_add_enriched)
-   */
-  void
-  set_diffusion_mask(std::function<bool(dealii::types::global_cell_index)> const & masked);
-
 protected:
   /*
    * Cell reaction term c u of a derived operator (e.g. RANS::CombinedOperator: CellDirichlet
@@ -133,6 +125,18 @@ protected:
 
   virtual void
   initialize_additional();
+
+  /*
+   * Cells without diffusion of a derived operator (e.g. RANS::CombinedOperator: the enriched wall
+   * cells, where the molecular diffusion is part of the enriched turbulence terms): the diffusive
+   * term is switched off on these cells and on their faces. has_cells_without_diffusion() false:
+   * diffusion everywhere.
+   */
+  virtual bool
+  has_cells_without_diffusion() const;
+
+  virtual bool
+  is_cell_without_diffusion(dealii::types::global_cell_index const index) const;
 
   void
   reinit_cell_derived(IntegratorCell & integrator, unsigned int const cell) const final;
@@ -188,15 +192,13 @@ protected:
   mutable bool   current_has_cell_reaction = false;
   mutable scalar current_cell_reaction     = dealii::make_vectorized_array<Number>(0.0);
 
-  // enrichment of RANS variables: cells without molecular diffusion (empty: none)
-  std::function<bool(dealii::types::global_cell_index)> diffusion_masked;
-
-  // per SIMD lane: 1 = molecular diffusion, 0 = switched off; of the cell batch / face batch of
-  // the last reinit_*_derived(), read in the integrals
+  // per SIMD lane: 1 = diffusion, 0 = switched off (is_cell_without_diffusion()); of the cell batch
+  // / face batch of the last reinit_*_derived(), read in the integrals
   mutable scalar current_diffusion_mask_cell = dealii::make_vectorized_array<Number>(1.0);
   mutable scalar current_diffusion_mask_face = dealii::make_vectorized_array<Number>(1.0);
 
-  // lane mask of a cell index (batch * lanes + lane) of the MatrixFree: 0 if masked
+  // lane factor of a cell index (batch * lanes + lane) of the MatrixFree: 0 if the cell is without
+  // diffusion, 1 otherwise (also for invalid indices and empty lanes)
   Number
   diffusion_mask_of_cell_index(unsigned int const cell_index) const;
 };

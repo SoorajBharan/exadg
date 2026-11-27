@@ -185,6 +185,24 @@ CombinedOperator<dim, Number>::initialize_additional()
 }
 
 template<int dim, typename Number>
+bool
+CombinedOperator<dim, Number>::has_cells_without_diffusion() const
+{
+  // diffusion on all cells in ConvDiff
+  return false;
+}
+
+template<int dim, typename Number>
+bool
+CombinedOperator<dim, Number>::is_cell_without_diffusion(
+  dealii::types::global_cell_index const index) const
+{
+  // not called in ConvDiff (has_cells_without_diffusion() is false)
+  (void)index;
+  return false;
+}
+
+template<int dim, typename Number>
 void
 CombinedOperator<dim, Number>::reinit_cell_derived(IntegratorCell &   integrator,
                                                    unsigned int const cell) const
@@ -198,8 +216,8 @@ CombinedOperator<dim, Number>::reinit_cell_derived(IntegratorCell &   integrator
   if(current_has_cell_reaction)
     current_cell_reaction = cell_reaction_coefficient(cell);
 
-  // enrichment of RANS variables: molecular diffusion of the enriched cells switched off
-  if(diffusion_masked)
+  // cells without diffusion of a derived operator
+  if(has_cells_without_diffusion())
     for(unsigned int v = 0; v < scalar::size(); ++v)
       current_diffusion_mask_cell[v] = diffusion_mask_of_cell_index(cell * scalar::size() + v);
 }
@@ -215,8 +233,8 @@ CombinedOperator<dim, Number>::reinit_face_derived(IntegratorFace &   integrator
   if(operator_data.diffusive_problem)
     diffusive_kernel->reinit_face(integrator_m, integrator_p, operator_data.dof_index);
 
-  // enrichment of RANS variables: faces of enriched cells (either side) switched off
-  if(diffusion_masked)
+  // cells without diffusion: faces of such cells (either side) switched off
+  if(has_cells_without_diffusion())
   {
     auto const & info = this->matrix_free->get_face_info(face);
     for(unsigned int v = 0; v < scalar::size(); ++v)
@@ -236,8 +254,8 @@ CombinedOperator<dim, Number>::reinit_boundary_face_derived(IntegratorFace &   i
   if(operator_data.diffusive_problem)
     diffusive_kernel->reinit_boundary_face(integrator_m, operator_data.dof_index);
 
-  // enrichment of RANS variables: boundary faces of enriched cells switched off
-  if(diffusion_masked)
+  // cells without diffusion: their boundary faces switched off
+  if(has_cells_without_diffusion())
   {
     auto const & info = this->matrix_free->get_face_info(face);
     for(unsigned int v = 0; v < scalar::size(); ++v)
@@ -262,19 +280,20 @@ CombinedOperator<dim, Number>::reinit_face_cell_based_derived(
                                              integrator_p,
                                              operator_data.dof_index);
 
-  // enrichment of RANS variables: faces of enriched cells (cell or neighbor) switched off
-  if(diffusion_masked)
+  // cells without diffusion: faces of such cells (cell or neighbor) switched off
+  if(has_cells_without_diffusion())
   {
     current_diffusion_mask_face = dealii::make_vectorized_array<Number>(1.0);
     for(unsigned int v = 0; v < this->matrix_free->n_active_entries_per_cell_batch(cell); ++v)
     {
       auto const cell_it = this->matrix_free->get_cell_iterator(cell, v);
-      bool masked        = diffusion_masked(cell_it->global_active_cell_index());
+      bool masked        = is_cell_without_diffusion(cell_it->global_active_cell_index());
+
       if(not masked and (not cell_it->at_boundary(face) or cell_it->has_periodic_neighbor(face)))
       {
         auto const neighbor = cell_it->neighbor_or_periodic_neighbor(face);
         if(neighbor->is_active())
-          masked = diffusion_masked(neighbor->global_active_cell_index());
+          masked = is_cell_without_diffusion(neighbor->global_active_cell_index());
       }
       if(masked)
         current_diffusion_mask_face[v] = 0.0;
@@ -613,14 +632,6 @@ CombinedOperator<dim, Number>::do_boundary_integral(
 }
 
 template<int dim, typename Number>
-void
-CombinedOperator<dim, Number>::set_diffusion_mask(
-  std::function<bool(dealii::types::global_cell_index)> const & masked)
-{
-  diffusion_masked = masked;
-}
-
-template<int dim, typename Number>
 Number
 CombinedOperator<dim, Number>::diffusion_mask_of_cell_index(unsigned int const cell_index) const
 {
@@ -629,10 +640,7 @@ CombinedOperator<dim, Number>::diffusion_mask_of_cell_index(unsigned int const c
      cell_index % lanes >= this->matrix_free->n_active_entries_per_cell_batch(cell_index / lanes))
     return Number(1.0);
 
-  return diffusion_masked(this->matrix_free->get_cell_iterator(cell_index / lanes, cell_index % lanes)
-                            ->global_active_cell_index()) ?
-           Number(0.0) :
-           Number(1.0);
+  return is_cell_without_diffusion(this->matrix_free->get_cell_iterator(cell_index / lanes, cell_index % lanes)->global_active_cell_index()) ? Number(0.0) : Number(1.0);
 }
 
 template class CombinedOperator<2, float>;

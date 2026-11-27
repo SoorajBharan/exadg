@@ -24,6 +24,7 @@
 
 // C/C++
 #include <map>
+#include <functional>
 #include <vector>
 
 // ExaDG
@@ -62,6 +63,16 @@ public:
   void
   rhs_add_cell_dirichlet(VectorType & dst) const;
 
+  /*
+   * Enrichment of RANS variables: the molecular diffusion is switched off on the cells for which
+   * is_without_diffusion(global active cell index) is true (enriched wall cells) and on their
+   * faces; there it is part of the enriched turbulence terms
+   * (TurbulenceSourceOperator::evaluate_add_enriched)
+   */
+  void
+  set_cells_without_diffusion(
+    std::function<bool(dealii::types::global_cell_index)> const & is_without_diffusion);
+
 protected:
   // CellDirichlet cells from the boundary conditions (end of initialize())
   void
@@ -73,6 +84,13 @@ protected:
 
   scalar
   cell_reaction_coefficient(unsigned int const cell) const override;
+
+  // cells without diffusion: the cells of set_cells_without_diffusion()
+  bool
+  has_cells_without_diffusion() const override;
+
+  bool
+  is_cell_without_diffusion(dealii::types::global_cell_index const index) const override;
 
 private:
   // fills cell_dirichlet_mask(_per_id) from the CellDirichlet boundaries of operator_data.bc
@@ -95,6 +113,9 @@ private:
 
   // the same mask per CellDirichlet boundary ID (which function g is imposed in which cell)
   std::map<dealii::types::boundary_id, std::vector<scalar>> cell_dirichlet_mask_per_id;
+  // enrichment of RANS variables: true for the cells without molecular diffusion (enriched wall
+  // cells); empty: diffusion on all cells
+  std::function<bool(dealii::types::global_cell_index)> cells_without_diffusion;
 };
 
 } // namespace RANS

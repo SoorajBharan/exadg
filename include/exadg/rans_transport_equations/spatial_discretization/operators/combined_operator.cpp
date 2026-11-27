@@ -62,6 +62,29 @@ CombinedOperator<dim, Number>::cell_reaction_coefficient(unsigned int const cell
 
 template<int dim, typename Number>
 void
+CombinedOperator<dim, Number>::set_cells_without_diffusion(
+  std::function<bool(dealii::types::global_cell_index)> const & is_without_diffusion)
+{
+  cells_without_diffusion = is_without_diffusion;
+}
+
+template<int dim, typename Number>
+bool
+CombinedOperator<dim, Number>::has_cells_without_diffusion() const
+{
+  return static_cast<bool>(cells_without_diffusion);
+}
+
+template<int dim, typename Number>
+bool
+CombinedOperator<dim, Number>::is_cell_without_diffusion(
+  dealii::types::global_cell_index const index) const
+{
+  return cells_without_diffusion(index);
+}
+
+template<int dim, typename Number>
+void
 CombinedOperator<dim, Number>::setup_cell_dirichlet()
 {
   cell_dirichlet_mask.clear();

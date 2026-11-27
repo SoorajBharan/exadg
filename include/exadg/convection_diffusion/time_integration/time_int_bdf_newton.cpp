@@ -25,6 +25,7 @@
 #include <exadg/convection_diffusion/spatial_discretization/operator.h>
 #include <exadg/convection_diffusion/time_integration/time_int_bdf_newton.h>
 #include <exadg/convection_diffusion/user_interface/parameters.h>
+#include <exadg/operators/wall_modelling/function_enrichment_rans.h>
 #include <exadg/utilities/print_solver_results.h>
 #include <exadg/utilities/section_profile.h>
 

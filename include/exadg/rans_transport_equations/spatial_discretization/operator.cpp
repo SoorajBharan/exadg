@@ -27,6 +27,7 @@
 
 // ExaDG
 #include <exadg/rans_transport_equations/spatial_discretization/operator.h>
+#include <exadg/functions_and_boundary_conditions/evaluate_functions.h>
 
 namespace ExaDG
 {
@@ -463,8 +464,7 @@ Operator<dim, Number>::set_function_enrichment_rans(
       for(unsigned int i = 0; i < this->function_enrichment_rans->n_variables(); ++i)
       {
         auto const fer = this->function_enrichment_rans;
-        this->combined_operator[fer->get_rans_index(i)]->set_diffusion_mask(
-          [fer](dealii::types::global_cell_index const index) { return fer->is_enriched_cell(index); });
+        get_combined_operator(fer->get_rans_index(i))->set_cells_without_diffusion([fer](dealii::types::global_cell_index const index) { return fer->is_enriched_cell(index); });
       }
 
     // preconditioner of the W_tilde blocks
@@ -473,6 +473,13 @@ Operator<dim, Number>::set_function_enrichment_rans(
         this->apply_enrichment_preconditioner(dst, src);
       });
   }
+}
+
+template<int dim, typename Number>
+std::shared_ptr<FunctionEnrichmentRANS<dim, Number>>
+Operator<dim, Number>::get_function_enrichment_rans() const
+{
+  return function_enrichment_rans;
 }
 
 template<int dim, typename Number>
@@ -527,6 +534,598 @@ Operator<dim, Number>::enforce_positivity(BlockVectorType & solution) const
   turbulence_model_ptr->enforce_positivity(solution);
 }
 
+template<int dim, typename Number>
+void
+Operator<dim, Number>::evaluate_convective_term_additional(BlockVectorType &       dst,
+                                                           BlockVectorType const & src,
+                                                           double const            time) const
+{
+  if(not this->function_enrichment_rans)
+    return;
+
+  AssertThrow(this->param.formulation_convective_term ==
+                ConvDiff::FormulationConvectiveTerm::DivergenceFormulation,
+              dealii::ExcMessage("Enrichment of RANS variables: only the DivergenceFormulation of the convective term is implemented."));
+
+  FunctionEnrichmentRANS<dim, Number> const & fer   = *this->function_enrichment_rans;
+  dealii::MatrixFree<dim, Number> const &     mf_en = *fer.get_matrix_free();
+
+  time_convective_enriched = time;
+
+  for(unsigned int i = 0; i < fer.n_variables(); ++i)
+  {
+    unsigned int const r = fer.get_rans_index(i);
+    unsigned int const e = this->n_blocks + i;
+
+    variable_convective_enriched = i;
+
+    // input: W_bar (shadow layout, enriched + halo cells), W_tilde
+    BlockVectorType src_enriched(2);
+    mf_en.initialize_dof_vector(src_enriched.block(0), fer.get_dof_index_dg());
+    mf_en.initialize_dof_vector(src_enriched.block(1), fer.get_dof_index_en());
+    fer.copy_global_to_wall_layout(src.block(r), src_enriched.block(0));
+    src_enriched.block(1).copy_locally_owned_data_from(src.block(e));
+    src_enriched.collect_sizes();
+
+    // output: v_bar rows (shadow layout), psi v_tilde rows
+    std::vector<VectorType> dst_enriched(2);
+    mf_en.initialize_dof_vector(dst_enriched[0], fer.get_dof_index_dg());
+    mf_en.initialize_dof_vector(dst_enriched[1], fer.get_dof_index_en());
+
+    mf_en.loop(&This::cell_loop_convective_enriched,
+               &This::face_loop_convective_enriched,
+               &This::boundary_face_loop_convective_enriched,
+               this,
+               dst_enriched,
+               src_enriched,
+               true /*zero_dst*/);
+
+    fer.add_wall_layout_to_global(dst_enriched[0], dst.block(r));
+    dst.block(e) = dst_enriched[1];
+  }
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::cell_loop_convective_enriched(
+  dealii::MatrixFree<dim, Number> const &       matrix_free_en,
+  std::vector<VectorType> &                     dst,
+  BlockVectorType const &                       src,
+  std::pair<unsigned int, unsigned int> const & cell_range) const
+{
+  typedef dealii::FEEvaluation<dim, -1, 0, 1, Number> CellIntegratorScalar;
+
+  FunctionEnrichmentRANS<dim, Number> const & fer = *this->function_enrichment_rans;
+
+  // only enriched cells (hp: one active_fe_index per range)
+  if(matrix_free_en.get_cell_range_category(cell_range) != fer.get_active_fe_index())
+    return;
+
+  unsigned int const i = variable_convective_enriched;
+
+  CellIntegratorScalar phi_bar(
+    matrix_free_en, fer.get_dof_index_dg(), fer.get_quad_index(), 0, fer.get_active_fe_index());
+  CellIntegratorScalar phi_tilde(
+    matrix_free_en, fer.get_dof_index_en(), fer.get_quad_index(), 0, fer.get_active_fe_index());
+
+  for(unsigned int cell = cell_range.first; cell < cell_range.second; ++cell)
+  {
+    phi_bar.reinit(cell);
+    phi_tilde.reinit(cell);
+    phi_bar.gather_evaluate(src.block(0), dealii::EvaluationFlags::values);
+    phi_tilde.gather_evaluate(src.block(1), dealii::EvaluationFlags::values);
+
+    for(unsigned int q = 0; q < phi_bar.n_q_points; ++q)
+    {
+      scalar const psi        = fer.get_psi_cell(i, cell, q);
+      vector const grad_psi   = fer.get_grad_psi_cell(i, cell, q);
+      vector const velocity   = fer.get_velocity_value_cell(cell, q);
+      scalar const enrichment = psi * phi_tilde.get_value(q); // psi W_tilde
+      scalar const total      = phi_bar.get_value(q) + enrichment;
+
+      // v_bar rows: -(psi W_tilde) u . grad v_bar
+      phi_bar.submit_gradient(-enrichment * velocity, q);
+
+      // psi v_tilde rows: -W_h u . grad(psi v_tilde) = -W_h u . (psi grad v_tilde + v_tilde grad psi)
+      vector const flux = -total * velocity;
+      phi_tilde.submit_gradient(psi * flux, q);
+      phi_tilde.submit_value(flux * grad_psi, q);
+    }
+
+    phi_bar.integrate_scatter(dealii::EvaluationFlags::gradients, dst[0]);
+    phi_tilde.integrate_scatter(dealii::EvaluationFlags::values | dealii::EvaluationFlags::gradients,
+                                dst[1]);
+  }
+}
+
+template<int dim, typename Number>
+typename Operator<dim, Number>::scalar
+Operator<dim, Number>::convective_flux_enriched(scalar const & value_m,
+                                                scalar const & value_p,
+                                                scalar const & normal_velocity_m,
+                                                scalar const & normal_velocity_p) const
+{
+  scalar flux = 0.5 * (normal_velocity_m * value_m + normal_velocity_p * value_p);
+
+  if(this->param.numerical_flux_convective_operator ==
+     ConvDiff::NumericalFluxConvectiveOperator::LaxFriedrichsFlux)
+    flux += 0.5 * std::max(std::abs(normal_velocity_m), std::abs(normal_velocity_p)) *
+            (value_m - value_p);
+
+  return flux;
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::face_loop_convective_enriched(
+  dealii::MatrixFree<dim, Number> const &       matrix_free_en,
+  std::vector<VectorType> &                     dst,
+  BlockVectorType const &                       src,
+  std::pair<unsigned int, unsigned int> const & face_range) const
+{
+  typedef dealii::FEFaceEvaluation<dim, -1, 0, 1, Number> FaceIntegratorScalar;
+
+  FunctionEnrichmentRANS<dim, Number> const & fer = *this->function_enrichment_rans;
+
+  unsigned int const enriched_fe_index = fer.get_active_fe_index();
+  std::array<unsigned int, 2> const fe_index = {
+    {matrix_free_en.get_face_active_fe_index(face_range, true),
+     matrix_free_en.get_face_active_fe_index(face_range, false)}};
+
+  // faces with an enriched cell on one side (the other side: enriched or halo)
+  if(fe_index[0] != enriched_fe_index and fe_index[1] != enriched_fe_index)
+    return;
+
+  unsigned int const i = variable_convective_enriched;
+
+  std::array<std::shared_ptr<FaceIntegratorScalar>, 2> phi_bar, phi_tilde;
+  for(unsigned int side = 0; side < 2; ++side)
+  {
+    bool const interior = (side == 0);
+    phi_bar[side]       = std::make_shared<FaceIntegratorScalar>(
+      matrix_free_en, interior, fer.get_dof_index_dg(), fer.get_quad_index(), 0, fe_index[side]);
+    if(fe_index[side] == enriched_fe_index)
+      phi_tilde[side] = std::make_shared<FaceIntegratorScalar>(
+        matrix_free_en, interior, fer.get_dof_index_en(), fer.get_quad_index(), 0, fe_index[side]);
+  }
+
+  for(unsigned int face = face_range.first; face < face_range.second; ++face)
+  {
+    for(unsigned int side = 0; side < 2; ++side)
+    {
+      phi_bar[side]->reinit(face);
+      phi_bar[side]->gather_evaluate(src.block(0), dealii::EvaluationFlags::values);
+      if(phi_tilde[side])
+      {
+        phi_tilde[side]->reinit(face);
+        phi_tilde[side]->gather_evaluate(src.block(1), dealii::EvaluationFlags::values);
+      }
+    }
+
+    for(unsigned int q = 0; q < phi_bar[0]->n_q_points; ++q)
+    {
+      vector const normal = phi_bar[0]->get_normal_vector(q);
+
+      // enrichment part psi W_tilde (0 on a halo side), total W_h, normal velocity on both sides
+      std::array<scalar, 2> psi, enrichment, total, normal_velocity;
+      for(unsigned int side = 0; side < 2; ++side)
+      {
+        psi[side] = phi_tilde[side] ? fer.get_psi_face(i, face, side == 0, q) :
+                                      dealii::make_vectorized_array<Number>(0.0);
+        enrichment[side] =
+          phi_tilde[side] ? psi[side] * phi_tilde[side]->get_value(q) :
+                            dealii::make_vectorized_array<Number>(0.0);
+        total[side]           = phi_bar[side]->get_value(q) + enrichment[side];
+        normal_velocity[side] = fer.get_velocity_value_face(face, side == 0, q) * normal;
+      }
+
+      scalar const flux_enrichment = convective_flux_enriched(enrichment[0],
+                                                              enrichment[1],
+                                                              normal_velocity[0],
+                                                              normal_velocity[1]);
+      scalar const flux_total =
+        convective_flux_enriched(total[0], total[1], normal_velocity[0], normal_velocity[1]);
+
+      // v_bar rows: + flux on e-, - flux on e+
+      phi_bar[0]->submit_value(flux_enrichment, q);
+      phi_bar[1]->submit_value(-flux_enrichment, q);
+
+      // psi v_tilde rows of enriched sides
+      if(phi_tilde[0])
+        phi_tilde[0]->submit_value(psi[0] * flux_total, q);
+      if(phi_tilde[1])
+        phi_tilde[1]->submit_value(-psi[1] * flux_total, q);
+    }
+
+    for(unsigned int side = 0; side < 2; ++side)
+    {
+      phi_bar[side]->integrate_scatter(dealii::EvaluationFlags::values, dst[0]);
+      if(phi_tilde[side])
+        phi_tilde[side]->integrate_scatter(dealii::EvaluationFlags::values, dst[1]);
+    }
+  }
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::boundary_face_loop_convective_enriched(
+  dealii::MatrixFree<dim, Number> const &       matrix_free_en,
+  std::vector<VectorType> &                     dst,
+  BlockVectorType const &                       src,
+  std::pair<unsigned int, unsigned int> const & face_range) const
+{
+  typedef dealii::FEFaceEvaluation<dim, -1, 0, 1, Number> FaceIntegratorScalar;
+
+  FunctionEnrichmentRANS<dim, Number> const & fer = *this->function_enrichment_rans;
+
+  // boundary faces of enriched cells
+  if(matrix_free_en.get_face_active_fe_index(face_range, true) != fer.get_active_fe_index())
+    return;
+
+  unsigned int const i = variable_convective_enriched;
+  unsigned int const r = fer.get_rans_index(i);
+
+  FaceIntegratorScalar phi_bar(matrix_free_en,
+                               true,
+                               fer.get_dof_index_dg(),
+                               fer.get_quad_index(),
+                               0,
+                               fer.get_active_fe_index());
+  FaceIntegratorScalar phi_tilde(matrix_free_en,
+                                 true,
+                                 fer.get_dof_index_en(),
+                                 fer.get_quad_index(),
+                                 0,
+                                 fer.get_active_fe_index());
+
+  for(unsigned int face = face_range.first; face < face_range.second; ++face)
+  {
+    phi_bar.reinit(face);
+    phi_tilde.reinit(face);
+    phi_bar.gather_evaluate(src.block(0), dealii::EvaluationFlags::values);
+    phi_tilde.gather_evaluate(src.block(1), dealii::EvaluationFlags::values);
+
+    // condition of the application: Dirichlet (W+ = -W- + 2 g) or zero flux (W+ = W-)
+    dealii::types::boundary_id const boundary_id = matrix_free_en.get_boundary_id(face);
+    bool const                       dirichlet =
+      this->boundary_descriptor_block[r]->get_boundary_type(boundary_id) ==
+      ConvDiff::BoundaryType::Dirichlet;
+
+    for(unsigned int q = 0; q < phi_bar.n_q_points; ++q)
+    {
+      scalar const psi        = fer.get_psi_face(i, face, true, q);
+      scalar const enrichment = psi * phi_tilde.get_value(q);
+      scalar const total_m    = phi_bar.get_value(q) + enrichment;
+
+      // exterior values: homogeneous part for the enrichment (the Dirichlet data are in ExaDG's
+      // convective term of W_bar), full condition for W_h
+      scalar enrichment_p = enrichment;
+      scalar total_p      = total_m;
+      if(dirichlet)
+      {
+        scalar const g = FunctionEvaluator<0, dim, Number>::value(
+          *(this->boundary_descriptor_block[r]->dirichlet_bc.find(boundary_id)->second),
+          phi_bar.quadrature_point(q),
+          time_convective_enriched);
+        enrichment_p = -enrichment;
+        total_p      = -total_m + 2.0 * g;
+      }
+
+      // exterior velocity = interior velocity on boundary faces (as ExaDG)
+      scalar const normal_velocity =
+        fer.get_velocity_value_face(face, true, q) * phi_bar.get_normal_vector(q);
+
+      phi_bar.submit_value(
+        convective_flux_enriched(enrichment, enrichment_p, normal_velocity, normal_velocity), q);
+      phi_tilde.submit_value(
+        psi * convective_flux_enriched(total_m, total_p, normal_velocity, normal_velocity), q);
+    }
+
+    phi_bar.integrate_scatter(dealii::EvaluationFlags::values, dst[0]);
+    phi_tilde.integrate_scatter(dealii::EvaluationFlags::values, dst[1]);
+  }
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::apply_mass_operator(BlockVectorType & dst, BlockVectorType const & src) const
+{
+  // RANS variables: ExaDG's mass on the whole domain
+  Base::apply_mass_operator(dst, src);
+
+  if(not this->function_enrichment_rans)
+    return;
+
+  // enriched cells: complete rows of the 2x2 block mass (enrichment quadrature), overwrite the
+  // bar block there (the DG mass is cell-local) and fill the tilde block
+  auto const & mf_en = *this->function_enrichment_rans->get_matrix_free();
+  for(unsigned int i = 0; i < this->function_enrichment_rans->n_variables(); ++i)
+  {
+    unsigned int const r = this->function_enrichment_rans->get_rans_index(i);
+    unsigned int const e = this->n_blocks + i;
+
+    VectorType src_bar_shadow, dst_bar_shadow;
+    mf_en.initialize_dof_vector(src_bar_shadow, this->function_enrichment_rans->get_dof_index_dg());
+    mf_en.initialize_dof_vector(dst_bar_shadow, this->function_enrichment_rans->get_dof_index_dg());
+    this->function_enrichment_rans->copy_global_to_wall_layout(src.block(r), src_bar_shadow);
+
+    this->function_enrichment_rans->apply_mass(
+      i, dst_bar_shadow, dst.block(e), src_bar_shadow, src.block(e));
+    this->function_enrichment_rans->copy_wall_layout_to_global(dst_bar_shadow, dst.block(r));
+  }
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::apply_mass_operator_add(BlockVectorType &       dst,
+                                               BlockVectorType const & src) const
+{
+  if(not this->function_enrichment_rans)
+  {
+    Base::apply_mass_operator_add(dst, src);
+    return;
+  }
+
+  // enrichment: the enriched rows overwrite, so the sum is formed with a temporary vector
+  BlockVectorType tmp;
+  this->initialize_dof_vector(tmp);
+  apply_mass_operator(tmp, src);
+  dst += tmp;
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::apply_inverse_mass_operator(BlockVectorType &       dst,
+                                                   BlockVectorType const & src) const
+{
+  unsigned int const n_enriched =
+    this->function_enrichment_rans ? this->function_enrichment_rans->n_variables() : 0;
+
+  // enriched variables: copy the enriched parts of src first (dst and src may be the same vector)
+  std::vector<VectorType> src_bar_shadow(n_enriched), src_tilde(n_enriched);
+  for(unsigned int i = 0; i < n_enriched; ++i)
+  {
+    this->function_enrichment_rans->get_matrix_free()->initialize_dof_vector(
+      src_bar_shadow[i], this->function_enrichment_rans->get_dof_index_dg());
+    this->function_enrichment_rans->copy_global_to_wall_layout(
+      src.block(this->function_enrichment_rans->get_rans_index(i)), src_bar_shadow[i]);
+    src_tilde[i] = src.block(this->n_blocks + i);
+  }
+
+  // RANS variables: ExaDG's inverse mass on the whole domain (overwritten on enriched cells)
+  Base::apply_inverse_mass_operator(dst, src);
+
+  // enriched cells: block inverse, overwrite the bar block there and fill the tilde block
+  for(unsigned int i = 0; i < n_enriched; ++i)
+  {
+    unsigned int const r = this->function_enrichment_rans->get_rans_index(i);
+
+    VectorType dst_bar_shadow;
+    this->function_enrichment_rans->get_matrix_free()->initialize_dof_vector(
+      dst_bar_shadow, this->function_enrichment_rans->get_dof_index_dg());
+
+    this->function_enrichment_rans->apply_inverse_mass(
+      i, dst_bar_shadow, dst.block(this->n_blocks + i), src_bar_shadow[i], src_tilde[i]);
+    this->function_enrichment_rans->copy_wall_layout_to_global(dst_bar_shadow, dst.block(r));
+  }
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::rhs_additional(BlockVectorType & dst, double const time) const
+{
+  Base::rhs_additional(dst, time);
+
+  // enrichment blocks of the RANS variables: no boundary or source terms of their own here, but
+  // rhs() overwrites dst, so they are set to zero as well (otherwise the previous right-hand side
+  // stays in them)
+  for(unsigned int e = this->n_blocks; e < dst.n_blocks(); ++e)
+    dst.block(e) = 0.0;
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::apply_add_additional(BlockVectorType &       dst,
+                                            BlockVectorType const & src) const
+{
+  Base::apply_add_additional(dst, src);
+
+  // enrichment of RANS variables: block mass on the enriched cells
+  apply_add_enriched_mass_correction(dst, src);
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::apply_enrichment_preconditioner(BlockVectorType &       dst,
+                                                       BlockVectorType const & src) const
+{
+  auto const & mf_en = *this->function_enrichment_rans->get_matrix_free();
+
+  for(unsigned int i = 0; i < this->function_enrichment_rans->n_variables(); ++i)
+  {
+    unsigned int const r = this->function_enrichment_rans->get_rans_index(i);
+    unsigned int const e = this->n_blocks + i;
+
+    // W_tilde part of the block inverse mass with a zero bar part: S^+ src_tilde
+    VectorType zero_bar, dst_bar;
+    mf_en.initialize_dof_vector(zero_bar, this->function_enrichment_rans->get_dof_index_dg());
+    mf_en.initialize_dof_vector(dst_bar, this->function_enrichment_rans->get_dof_index_dg());
+    this->function_enrichment_rans->apply_inverse_mass(
+      i, dst_bar, dst.block(e), zero_bar, src.block(e));
+
+    // mass part of the operator: f M -> (1/f) M^{-1}
+    Number const factor = this->combined_operator[r]->get_scaling_factor_mass_operator();
+    if(factor > Number(0.0))
+      dst.block(e) *= Number(1.0) / factor;
+  }
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::apply_add_enriched_mass_correction(BlockVectorType &       dst,
+                                                          BlockVectorType const & src) const
+{
+  if(not this->function_enrichment_rans or
+     this->param.problem_type != ConvDiff::ProblemType::Unsteady)
+    return;
+
+  // mass with the block mass on the enriched cells (apply_mass_operator)
+  BlockVectorType mass_block;
+  this->initialize_dof_vector(mass_block);
+  apply_mass_operator(mass_block, src);
+
+  for(unsigned int i = 0; i < this->function_enrichment_rans->n_variables(); ++i)
+  {
+    unsigned int const r = this->function_enrichment_rans->get_rans_index(i);
+    unsigned int const e = this->n_blocks + i;
+
+    Number const factor = this->combined_operator[r]->get_scaling_factor_mass_operator();
+
+    // (M_block - M) W: non-zero on the enriched cells only
+    VectorType mass_standard;
+    this->matrix_free->initialize_dof_vector(mass_standard, this->get_dof_index());
+    this->mass_operator.apply(mass_standard, src.block(r));
+    mass_block.block(r) -= mass_standard;
+
+    dst.block(r).add(factor, mass_block.block(r));
+    dst.block(e).equ(factor, mass_block.block(e));
+  }
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::initialize_dof_vector(BlockVectorType & src) const
+{
+  if(not this->function_enrichment_rans)
+  {
+    Base::initialize_dof_vector(src);
+    return;
+  }
+
+  unsigned int const n_enriched = this->function_enrichment_rans->n_variables();
+
+  src.reinit(this->n_blocks + n_enriched);
+  for(unsigned int b = 0; b < this->n_blocks; ++b)
+    this->matrix_free->initialize_dof_vector(src.block(b), this->get_dof_index());
+  for(unsigned int i = 0; i < n_enriched; ++i)
+    this->function_enrichment_rans->get_matrix_free()->initialize_dof_vector(
+      src.block(this->n_blocks + i), this->function_enrichment_rans->get_dof_index_en());
+  src.collect_sizes();
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::apply_enrichment_projector(BlockVectorType & vector) const
+{
+  if(not this->function_enrichment_rans)
+    return;
+
+  for(unsigned int i = 0; i < this->function_enrichment_rans->n_variables(); ++i)
+    this->function_enrichment_rans->apply_enrichment_projector(i,
+                                                               vector.block(this->n_blocks + i),
+                                                               vector.block(this->n_blocks + i));
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::initialize_enrichment(BlockVectorType & solution) const
+{
+  if(not this->function_enrichment_rans)
+    return;
+
+  // right-hand side: int v W (all cells: identity after the inverse mass), wall law on the
+  // enriched cells (v_bar and psi v_tilde rows)
+  BlockVectorType rhs;
+  initialize_dof_vector(rhs);
+  for(unsigned int b = 0; b < this->n_blocks; ++b)
+    this->mass_operator.apply(rhs.block(b), solution.block(b));
+
+  auto const & mf_en = *this->function_enrichment_rans->get_matrix_free();
+  for(unsigned int i = 0; i < this->function_enrichment_rans->n_variables(); ++i)
+  {
+    unsigned int const r = this->function_enrichment_rans->get_rans_index(i);
+    unsigned int const e = this->n_blocks + i;
+
+    VectorType rhs_bar_shadow;
+    mf_en.initialize_dof_vector(rhs_bar_shadow, this->function_enrichment_rans->get_dof_index_dg());
+    this->function_enrichment_rans->apply_mass_wall_law_target(i, rhs_bar_shadow, rhs.block(e));
+    this->function_enrichment_rans->copy_wall_layout_to_global(rhs_bar_shadow, rhs.block(r));
+  }
+
+  // block inverse mass
+  apply_inverse_mass_operator(solution, rhs);
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::project_enrichment_history(BlockVectorType & solution) const
+{
+  if(not this->function_enrichment_rans)
+    return;
+
+  // right-hand side: int v_bar W_old (all cells), int psi_new v_tilde W_old (enriched cells)
+  BlockVectorType rhs;
+  initialize_dof_vector(rhs);
+  for(unsigned int b = 0; b < this->n_blocks; ++b)
+    this->mass_operator.apply(rhs.block(b), solution.block(b));
+
+  auto const & mf_en = *this->function_enrichment_rans->get_matrix_free();
+  for(unsigned int i = 0; i < this->function_enrichment_rans->n_variables(); ++i)
+  {
+    unsigned int const r = this->function_enrichment_rans->get_rans_index(i);
+    unsigned int const e = this->n_blocks + i;
+
+    VectorType bar_shadow, rhs_bar_shadow;
+    mf_en.initialize_dof_vector(bar_shadow, this->function_enrichment_rans->get_dof_index_dg());
+    mf_en.initialize_dof_vector(rhs_bar_shadow, this->function_enrichment_rans->get_dof_index_dg());
+    this->function_enrichment_rans->copy_global_to_wall_layout(solution.block(r), bar_shadow);
+
+    // trial function with psi_old, test function with psi_new
+    this->function_enrichment_rans->apply_mass_old_to_new(
+      i, rhs_bar_shadow, rhs.block(e), bar_shadow, solution.block(e));
+    this->function_enrichment_rans->copy_wall_layout_to_global(rhs_bar_shadow, rhs.block(r));
+  }
+
+  // block inverse mass with psi_new
+  apply_inverse_mass_operator(solution, rhs);
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::set_enrichment_turbulent_kinetic_energy(
+  BlockVectorType const & solution) const
+{
+  if(not this->function_enrichment_rans)
+    return;
+
+  bool const k_logarithmic = this->param.turbulence_model_data.positivity_preserving_limiter[0] ==
+                             PositivityPreservingLimiter::LogarithmicTransportVariable;
+  this->function_enrichment_rans->set_turbulent_kinetic_energy(solution.block(0), k_logarithmic);
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::get_solution_for_output(BlockVectorType &       dst,
+                                               BlockVectorType const & src) const
+{
+  Base::get_solution_for_output(dst, src);
+
+  if(not this->function_enrichment_rans)
+    return;
+
+  // enriched variable: + nodal values of psi W_tilde on the enriched cells (0 elsewhere), the
+  // same nodal field as in update_eddy_viscosity()
+  for(unsigned int i = 0; i < this->function_enrichment_rans->n_variables(); ++i)
+  {
+    VectorType nodal;
+    this->matrix_free->initialize_dof_vector(nodal, this->get_dof_index());
+    this->function_enrichment_rans->compute_enrichment_nodal(i,
+                                                             nodal,
+                                                             src.block(this->n_blocks + i));
+    dst.block(this->function_enrichment_rans->get_rans_index(i)) += nodal;
+  }
+}
+
 #ifdef EXADG_DEBUG
 template<int dim, typename Number>
 void
@@ -543,6 +1142,22 @@ Operator<dim, Number>::request_omega_balance(std::vector<double> const & x_stati
                                              unsigned int const          time_step) const
 {
   turbulence_source_operator.request_omega_balance(x_stations, time_step);
+}
+
+template<int dim, typename Number>
+void
+Operator<dim, Number>::print_enrichment_wall_diagnostics(BlockVectorType const & solution,
+                                                         unsigned int const time_step_number) const
+{
+  if(not this->function_enrichment_rans)
+    return;
+
+  for(unsigned int i = 0; i < this->function_enrichment_rans->n_variables(); ++i)
+    this->function_enrichment_rans->print_wall_diagnostics(
+      i,
+      solution.block(this->function_enrichment_rans->get_rans_index(i)),
+      solution.block(this->n_blocks + i),
+      time_step_number);
 }
 #endif
 
