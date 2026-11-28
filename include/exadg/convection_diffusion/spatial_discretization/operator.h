@@ -192,48 +192,6 @@ public:
       VectorType const * velocity        = nullptr) const final;
 
   /*
-   * Turbulence terms of the linear system of the BDF time step for Q^{n+1} (linearly implicit,
-   * linearized at the previous time step Q^n): dst += Explicit(Q^n) + Newton_Explicit(Q^n) +
-   * J(Q^n) Q^n. time_n: time of the Dirichlet values of the explicit turbulent diffusion, time:
-   * t^{n+1}. J(Q^n) Q^{n+1} is applied in vmult().
-   */
-  virtual void
-  rhs_add_turbulence(BlockVectorType &       dst,
-                     BlockVectorType const & solution_n,
-                     double const            time_n,
-                     double const            time,
-                     VectorType const *      velocity) const;
-
-  /*
-   * CellDirichlet boundaries: dst += lambda (g(t), v) on the cells adjacent to the boundary, with
-   * lambda = cell_dirichlet_penalty_factor / dt and t of update_time_step_size() / rhs() of this
-   * time step. Called once per time step at t_{n+1}, after rhs().
-   */
-  virtual void
-  rhs_add_cell_dirichlet(BlockVectorType & dst) const;
-
-  /*
-   * Newton solver: dst += right-hand side of the turbulence terms treated Explicit, at the previous
-   * time step solution_n. Call once per time step, before evaluate_add_turbulence_newton_explicit().
-   */
-  virtual void
-  evaluate_add_turbulence_explicit(BlockVectorType &       dst,
-                                   BlockVectorType const & solution_n,
-                                   double const            time_n,
-                                   VectorType const *      velocity) const;
-
-  /*
-   * Newton solver: dst += right-hand side of the Newton_Explicit part of the turbulence terms
-   * treated Implicit, at solution (the Newton iterate). solution becomes the linearization point of
-   * vmult().
-   */
-  virtual void
-  evaluate_add_turbulence_newton_explicit(BlockVectorType &       dst,
-                                          BlockVectorType const & solution,
-                                          double const            time,
-                                          VectorType const *      velocity) const;
-
-  /*
    * This function applies the mass operator to the src-vector and writes the result to the
    * dst-vector.
    */
@@ -256,60 +214,11 @@ public:
   apply_inverse_mass_operator(BlockVectorType & dst, BlockVectorType const & src) const;
 
   /*
-   * Transitional (RANS refactor, removed in R5): enrichment of RANS variables, called by the
-   * ConvDiff time integrators. No-ops in ConvDiff, implemented by RANS::Operator.
-   */
-  virtual void
-  project_enrichment_history(BlockVectorType & solution) const;
-
-  virtual void
-  initialize_enrichment(BlockVectorType & solution) const;
-
-  virtual void
-  apply_enrichment_projector(BlockVectorType & vector) const;
-
-  virtual void
-  set_enrichment_turbulent_kinetic_energy(BlockVectorType const & solution) const;
-
-#ifdef EXADG_DEBUG
-  virtual void
-  print_enrichment_wall_diagnostics(BlockVectorType const & solution,
-                                    unsigned int const      time_step_number) const;
-#endif
-
-  /*
    * Output (VTU, line plots): the solution to be written; dst = src (a derived operator can e.g.
    * add parts that are not in the standard blocks).
    */
   virtual void
   get_solution_for_output(BlockVectorType & dst, BlockVectorType const & src) const;
-
-#ifdef EXADG_DEBUG
-  // diagnostics: dst += Newton_Implicit part of one group of turbulence terms applied to src
-  // (TurbulenceSourceOperator::apply_add_newton_implicit_part)
-  virtual void
-  apply_add_turbulence_jacobian_part(BlockVectorType &       dst,
-                                     BlockVectorType const & src,
-                                     unsigned int const      part) const
-  {
-    (void)dst;
-    (void)src;
-    (void)part;
-    // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5
-    AssertThrow(false, dealii::ExcMessage("apply_add_turbulence_jacobian_part(): only in RANS::Operator."));
-  }
-
-  // diagnostics: term balance of the enriched wall cells at the x stations, printed by the next
-  // evaluation of the turbulence terms (TurbulenceSourceOperator::request_omega_balance)
-  virtual void
-  request_omega_balance(std::vector<double> const & x_stations, unsigned int const time_step) const
-  {
-    (void)x_stations;
-    (void)time_step;
-    // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5
-    AssertThrow(false, dealii::ExcMessage("request_omega_balance(): only in RANS::Operator."));
-  }
-#endif
 
   /*
    * This function applies the convective operator to the src-vector and writes the result to the
@@ -499,9 +408,6 @@ public:
 
   void
   apply_modal_filter(BlockVectorType & solution) const;
-
-  virtual void
-  enforce_positivity(BlockVectorType & solution) const;
 
 protected:
   /*

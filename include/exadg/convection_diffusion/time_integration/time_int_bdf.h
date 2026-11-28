@@ -26,8 +26,6 @@
 #include <deal.II/lac/la_parallel_vector.h>
 #include <deal.II/lac/la_parallel_block_vector.h>
 
-#include <functional>
-
 // ExaDG
 #include <exadg/time_integration/lambda_functions_ale.h>
 #include <exadg/time_integration/time_int_bdf_base.h>
@@ -75,25 +73,6 @@ public:
   void
   ale_update();
 
-  /*
-   * Enrichment of RANS variables: new enrichment space (new psi from the new u_tau) at the
-   * beginning of a time step. The stored solutions and the explicit-term histories are
-   * re-expressed in the new space:
-   *   (1) histories (tested with the old psi) -> fields with the old block inverse mass
-   *   (2) update_psi(): new psi and new block inverse mass
-   *   (3) solutions and history fields: projection onto the new space
-   *   (4) history fields -> tested with the new psi (new block mass)
-   */
-  void
-  update_enrichment_space(std::function<void()> const & update_psi);
-
-  // enrichment of RANS variables: k of Q^n to the enrichment (k criterion of the omega enrichment)
-  void
-  set_enrichment_turbulent_kinetic_energy() const
-  {
-    pde_operator->set_enrichment_turbulent_kinetic_energy(solution[0]);
-  }
-
   virtual void
   print_iterations() const;
 
@@ -139,11 +118,13 @@ private:
 
 protected:
   /*
-   * Parts of do_timestep_solve(), also used by the Newton solver (TimeIntBDFNewton):
+   * Parts of do_timestep_solve(), also used by derived time integrators (e.g. a Newton solver):
    *
-   * prepare_timestep(): stored eddy viscosity, modal filter, transport velocity at t_{n+1}
-   * assemble_right_hand_side(): rhs_vector = f, inhomogeneous boundary terms, explicit convective
-   *   and source terms, BDF history terms (no turbulence terms)
+   * prepare_timestep(): hook prepare_timestep_additional(), modal filter, transport velocity at
+   *   t_{n+1}
+   * assemble_right_hand_side(): rhs_vector = f, inhomogeneous boundary terms (+ hook
+   *   rhs_additional_after_boundary_terms()), explicit convective and source terms, BDF history
+   *   terms
    * evaluate_explicit_terms_at_new_time(): explicit convective and source terms at t_{n+1}
    */
   void
@@ -154,6 +135,28 @@ protected:
 
   void
   evaluate_explicit_terms_at_new_time(VectorType const & velocity_np);
+
+  /*
+   * Hooks of a derived time integrator (e.g. RANS::TimeIntBDF), empty in ConvDiff:
+   *
+   * prepare_timestep_additional(): start of prepare_timestep()
+   * rhs_additional_after_boundary_terms(): rhs_vector += ..., right after the boundary and
+   *   right-hand side terms of assemble_right_hand_side()
+   * rhs_additional_before_solve(): rhs_vector += ..., in do_timestep_solve() after
+   *   assemble_right_hand_side()
+   * postprocess_solution_np_additional(): in do_timestep_solve() after the linear solve
+   */
+  virtual void
+  prepare_timestep_additional();
+
+  virtual void
+  rhs_additional_after_boundary_terms();
+
+  virtual void
+  rhs_additional_before_solve(VectorType const & velocity_np);
+
+  virtual void
+  postprocess_solution_np_additional();
 
   bool
   print_solver_info() const final;
@@ -182,8 +185,6 @@ protected:
   BlockVectorType              solution_np;
   std::vector<BlockVectorType> solution;
 
-  // enrichment of RANS variables: initial values of the enrichment set (first update)
-  bool enrichment_initialized = false;
   std::vector<BlockVectorType> vec_convective_term;
   BlockVectorType              convective_term_np;
 

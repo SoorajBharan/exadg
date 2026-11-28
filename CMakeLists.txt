@@ -115,15 +115,10 @@ SET(TARGET_SRC
      include/exadg/convection_diffusion/spatial_discretization/operators/diffusive_operator.cpp
      include/exadg/convection_diffusion/spatial_discretization/operators/combined_operator.cpp
      include/exadg/convection_diffusion/spatial_discretization/operators/rhs_operator.cpp
-     include/exadg/rans_transport_equations/spatial_discretization/operators/turbulence_source_operator.cpp
-     include/exadg/rans_transport_equations/spatial_discretization/operators/combined_operator.cpp
      include/exadg/convection_diffusion/spatial_discretization/operator.cpp
      include/exadg/convection_diffusion/spatial_discretization/interface.cpp
-     include/exadg/rans_transport_equations/spatial_discretization/turbulence_model.cpp
-     include/exadg/rans_transport_equations/spatial_discretization/operator.cpp
      include/exadg/convection_diffusion/preconditioners/multigrid_preconditioner.cpp
      include/exadg/convection_diffusion/time_integration/time_int_bdf.cpp
-     include/exadg/convection_diffusion/time_integration/time_int_bdf_newton.cpp
      include/exadg/convection_diffusion/time_integration/time_int_explicit_runge_kutta.cpp
      include/exadg/convection_diffusion/time_integration/time_int_explicit_runge_kutta_base.cpp
      include/exadg/convection_diffusion/time_integration/driver_steady_problems.cpp
@@ -133,6 +128,13 @@ SET(TARGET_SRC
      include/exadg/postprocessor/output_generator_scalar.cpp
      include/exadg/postprocessor/pointwise_output_generator_base.cpp
      include/exadg/convection_diffusion/driver.cpp
+     # rans_transport_equations
+     include/exadg/rans_transport_equations/spatial_discretization/operators/turbulence_source_operator.cpp
+     include/exadg/rans_transport_equations/spatial_discretization/operators/combined_operator.cpp
+     include/exadg/rans_transport_equations/spatial_discretization/turbulence_model.cpp
+     include/exadg/rans_transport_equations/spatial_discretization/operator.cpp
+     include/exadg/rans_transport_equations/time_integration/time_int_bdf.cpp
+     include/exadg/rans_transport_equations/time_integration/time_int_bdf_newton.cpp
      # incompressible Navier-Stokes equations
      include/exadg/incompressible_navier_stokes/user_interface/parameters.cpp
      include/exadg/incompressible_navier_stokes/spatial_discretization/operators/convective_operator.cpp

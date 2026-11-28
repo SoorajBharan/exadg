@@ -19,15 +19,15 @@
  *  ______________________________________________________________________
  */
 
-#ifndef INCLUDE_CONVECTION_DIFFUSION_TIME_INT_BDF_NEWTON_H_
-#define INCLUDE_CONVECTION_DIFFUSION_TIME_INT_BDF_NEWTON_H_
+#ifndef INCLUDE_RANS_TRANSPORT_EQUATIONS_TIME_INT_BDF_NEWTON_H_
+#define INCLUDE_RANS_TRANSPORT_EQUATIONS_TIME_INT_BDF_NEWTON_H_
 
 // ExaDG
-#include <exadg/convection_diffusion/time_integration/time_int_bdf.h>
+#include <exadg/rans_transport_equations/time_integration/time_int_bdf.h>
 
 namespace ExaDG
 {
-namespace ConvDiff
+namespace RANS
 {
 /*
  * BDF time integration with a Newton solver for the nonlinear system of each time step
@@ -59,8 +59,8 @@ public:
 
   TimeIntBDFNewton(std::shared_ptr<Operator<dim, Number>>          operator_in,
                    std::shared_ptr<HelpersALE<dim, Number> const>  helpers_ale_in,
-                   std::shared_ptr<PostProcessorInterface<Number>> postprocessor_in,
-                   Parameters const &                              param_in,
+                   std::shared_ptr<ConvDiff::PostProcessorInterface<Number>> postprocessor_in,
+                   ConvDiff::Parameters const &                              param_in,
                    MPI_Comm const &                                mpi_comm_in,
                    bool const                                      is_test_in);
 
@@ -130,7 +130,7 @@ private:
   std::pair<unsigned int, unsigned long long> newton_iterations;
 };
 
-} // namespace ConvDiff
+} // namespace RANS
 } // namespace ExaDG
 
-#endif /* INCLUDE_CONVECTION_DIFFUSION_TIME_INT_BDF_NEWTON_H_ */
+#endif /* INCLUDE_RANS_TRANSPORT_EQUATION_TIME_INT_BDF_NEWTON_H_ */

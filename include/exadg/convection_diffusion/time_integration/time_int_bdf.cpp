@@ -521,54 +521,6 @@ TimeIntBDF<dim, Number>::prepare_vectors_for_next_timestep()
 
 template<int dim, typename Number>
 void
-TimeIntBDF<dim, Number>::update_enrichment_space(std::function<void()> const & update_psi)
-{
-  // explicit-term histories that exist in this setup (not initialized: no blocks)
-  std::vector<BlockVectorType *> histories;
-  for(auto & vector : vec_convective_term)
-    if(vector.n_blocks() > 0)
-      histories.push_back(&vector);
-  for(auto & vector : vec_source_term)
-    if(vector.n_blocks() > 0)
-      histories.push_back(&vector);
-
-  // (1) tested with the old psi -> fields (old block inverse mass)
-  for(BlockVectorType * history : histories)
-    pde_operator->apply_inverse_mass_operator(*history, *history);
-
-  // (2) k criterion with k of Q^n, then the new psi and new block inverse mass
-  set_enrichment_turbulent_kinetic_energy();
-  update_psi();
-
-  // (3) first call (u_tau of the fluid known for the first time): all stored solutions start
-  //     from the wall law on the enriched cells (no jump of W in the first time steps);
-  //     afterwards: projection onto the space with the new psi
-  if(not enrichment_initialized)
-  {
-    for(unsigned int i = 0; i < solution.size(); ++i)
-      pde_operator->initialize_enrichment(solution[i]);
-    enrichment_initialized = true;
-  }
-  else
-  {
-    for(unsigned int i = 0; i < solution.size(); ++i)
-      pde_operator->project_enrichment_history(solution[i]);
-  }
-  for(BlockVectorType * history : histories)
-    pde_operator->project_enrichment_history(*history);
-
-  // (4) fields -> tested with the new psi (new block mass)
-  BlockVectorType field;
-  pde_operator->initialize_dof_vector(field);
-  for(BlockVectorType * history : histories)
-  {
-    field = *history;
-    pde_operator->apply_mass_operator(*history, field);
-  }
-}
-
-template<int dim, typename Number>
-void
 TimeIntBDF<dim, Number>::ale_update()
 {
   // and compute grid coordinates at the end of the current time step t_{n+1}
@@ -684,17 +636,7 @@ template<int dim, typename Number>
 void
 TimeIntBDF<dim, Number>::prepare_timestep(VectorType & velocity_np)
 {
-  if(param.turbulence_model_data.is_active)
-  {
-    AssertThrow(velocities.size() > 0 and velocities[0] != nullptr,
-                dealii::ExcMessage(
-                  "Velocity must be set (via set_velocities_and_times) before "
-                  "do_timestep_solve() can update eddy viscosity."));
-
-    // stored (nodal) eddy viscosity of the previous time step, used outside the transport
-    // equations (coupling to the flow solver, postprocessing)
-    pde_operator->update_eddy_viscosity(solution[0], velocities[0]);
-  }
+  prepare_timestep_additional();
 
   if(param.modal_filter_is_active)
   {
@@ -745,9 +687,7 @@ TimeIntBDF<dim, Number>::assemble_right_hand_side(VectorType const & velocity_np
   // calculate rhs (rhs-vector f and inhomogeneous boundary face integrals)
   pde_operator->rhs(rhs_vector, solution_np, this->get_next_time(), &velocity_np);
 
-  // CellDirichlet boundaries: + lambda (g(t_{n+1}), v) on the adjacent cells (lambda set by
-  // update_time_step_size() above)
-  pde_operator->rhs_add_cell_dirichlet(rhs_vector);
+  rhs_additional_after_boundary_terms();
 
   // if the convective term is involved in the equations:
   // add the convective term to the right-hand side of the equations
@@ -856,13 +796,7 @@ TimeIntBDF<dim, Number>::do_timestep_solve()
   // source terms, BDF history terms
   assemble_right_hand_side(velocity_np);
 
-  // turbulence terms: Explicit terms and linearization of the Implicit terms at the previous time
-  // step Q^n = solution[0]
-  if(param.turbulence_model_data.is_active)
-  {
-    pde_operator->rhs_add_turbulence(
-      rhs_vector, solution[0], this->get_time(), this->get_next_time(), &velocity_np);
-  }
+  rhs_additional_before_solve(velocity_np);
 
   // extrapolate old solution to obtain a good initial guess for the solver
   solution_np.equ(this->extra.get_beta(0), solution[0]);
@@ -885,7 +819,7 @@ TimeIntBDF<dim, Number>::do_timestep_solve()
   iterations.first += 1;
   iterations.second += N_iter;
 
-  pde_operator->enforce_positivity(solution_np);
+  postprocess_solution_np_additional();
 
   // explicit convective and source terms at t_{n+1} for the next time steps
   evaluate_explicit_terms_at_new_time(velocity_np);
@@ -967,6 +901,32 @@ TimeIntBDF<dim, Number>::extrapolate_solution(BlockVectorType & vector)
   vector.equ(this->extra.get_beta(0), this->solution[0]);
   for(unsigned int i = 1; i < solution.size(); ++i)
     vector.add(this->extra.get_beta(i), this->solution[i]);
+}
+
+// hooks of a derived time integrator: nothing to do in ConvDiff
+template<int dim, typename Number>
+void
+TimeIntBDF<dim, Number>::prepare_timestep_additional()
+{
+}
+
+template<int dim, typename Number>
+void
+TimeIntBDF<dim, Number>::rhs_additional_after_boundary_terms()
+{
+}
+
+template<int dim, typename Number>
+void
+TimeIntBDF<dim, Number>::rhs_additional_before_solve(VectorType const & velocity_np)
+{
+  (void)velocity_np;
+}
+
+template<int dim, typename Number>
+void
+TimeIntBDF<dim, Number>::postprocess_solution_np_additional()
+{
 }
 
 // instantiations

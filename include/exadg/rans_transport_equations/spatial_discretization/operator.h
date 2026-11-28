@@ -89,21 +89,21 @@ public:
                      BlockVectorType const & solution_n,
                      double const            time_n,
                      double const            time,
-                     VectorType const *      velocity) const override;
+                     VectorType const *      velocity) const;
 
   // Newton solver: dst += terms treated Explicit at solution_n
   void
   evaluate_add_turbulence_explicit(BlockVectorType &       dst,
                                    BlockVectorType const & solution_n,
                                    double const            time_n,
-                                   VectorType const *      velocity) const override;
+                                   VectorType const *      velocity) const;
 
   // Newton solver: dst += Newton_Explicit part of the terms treated Implicit at solution
   void
   evaluate_add_turbulence_newton_explicit(BlockVectorType &       dst,
                                           BlockVectorType const & solution,
                                           double const            time,
-                                          VectorType const *      velocity) const override;
+                                          VectorType const *      velocity) const;
 
   // linear system: ConvDiff operator + Newton_Implicit part of the turbulence terms
   void
@@ -131,7 +131,7 @@ public:
    * FunctionEnrichmentRANS::update()); identity on all other cells.
    */
   void
-  project_enrichment_history(BlockVectorType & solution) const override;
+  project_enrichment_history(BlockVectorType & solution) const;
 
   /*
    * Enrichment of RANS variables, initial values: on the enriched cells the enriched variables
@@ -139,7 +139,7 @@ public:
    * (W_bar, W_tilde); all other cells and variables unchanged.
    */
   void
-  initialize_enrichment(BlockVectorType & solution) const override;
+  initialize_enrichment(BlockVectorType & solution) const;
 
   /*
    * Enrichment of RANS variables: W_tilde blocks -> projector P onto the well-posed enrichment
@@ -147,12 +147,12 @@ public:
    * without enrichment.
    */
   void
-  apply_enrichment_projector(BlockVectorType & vector) const override;
+  apply_enrichment_projector(BlockVectorType & vector) const;
 
   // enrichment of RANS variables: k of the RANS solution (block 0) to FunctionEnrichmentRANS (k+
   // and wall distance of the wall cells, k criterion of the omega enrichment)
   void
-  set_enrichment_turbulent_kinetic_energy(BlockVectorType const & solution) const override;
+  set_enrichment_turbulent_kinetic_energy(BlockVectorType const & solution) const;
 
   /*
    * Output (VTU, line plots): dst = src, with the enriched RANS block replaced by its total
@@ -199,26 +199,26 @@ public:
                         double const time_step_number) const override;
 
   void
-  enforce_positivity(BlockVectorType & solution) const override;
+  enforce_positivity(BlockVectorType & solution) const;
 
   void
-  rhs_add_cell_dirichlet(BlockVectorType & dst) const override;
+  rhs_add_cell_dirichlet(BlockVectorType & dst) const;
 
 #ifdef EXADG_DEBUG
   void
   apply_add_turbulence_jacobian_part(BlockVectorType &       dst,
                                      BlockVectorType const & src,
-                                     unsigned int const      part) const override;
+                                     unsigned int const      part) const;
 
   void
   request_omega_balance(std::vector<double> const & x_stations,
-                        unsigned int const          time_step) const override;
+                        unsigned int const          time_step) const;
 
   // diagnostics of the wall layer of every enriched variable
   // (FunctionEnrichmentRANS::print_wall_diagnostics)
   void
   print_enrichment_wall_diagnostics(BlockVectorType const & solution,
-                                    unsigned int const      time_step_number) const override;
+                                    unsigned int const      time_step_number) const;
 #endif
 
 protected:

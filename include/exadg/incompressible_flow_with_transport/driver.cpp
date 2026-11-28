@@ -25,6 +25,7 @@
 #include <exadg/incompressible_flow_with_transport/driver.h>
 #include <exadg/incompressible_navier_stokes/spatial_discretization/create_operator.h>
 #include <exadg/incompressible_navier_stokes/time_integration/create_time_integrator.h>
+#include <exadg/rans_transport_equations/time_integration/create_time_integrator.h>
 #include <exadg/utilities/print_solver_results.h>
 #include <exadg/operators/adaptive_mesh_refinement.h>
 #include "exadg/incompressible_navier_stokes/user_interface/enum_types.h"
@@ -365,14 +366,32 @@ Driver<dim, Number>::setup()
 
   for(unsigned int i = 0; i < n_scalars; ++i)
   {
-    // initialize time integrator
-    scalar_time_integrator[i] =
-      ConvDiff::create_time_integrator<dim, Number>(scalar_operator[i],
-                                                    helpers_ale,
-                                                    scalar_postprocessor[i],
-                                                    application->scalars[i]->get_parameters(),
-                                                    mpi_comm,
-                                                    is_test);
+    // initialize time integrator (RANS scalar: time integrator of the RANS transport equations)
+    if(rans_enabled and i == rans_scalar_index)
+    {
+      std::shared_ptr<RANS::Operator<dim, Number>> const rans_operator =
+        std::dynamic_pointer_cast<RANS::Operator<dim, Number>>(scalar_operator[i]);
+      AssertThrow(rans_operator != nullptr,
+                  dealii::ExcMessage("RANS scalar: operator is not a RANS::Operator."));
+
+      scalar_time_integrator[i] =
+        RANS::create_time_integrator<dim, Number>(rans_operator,
+                                                  helpers_ale,
+                                                  scalar_postprocessor[i],
+                                                  application->scalars[i]->get_parameters(),
+                                                  mpi_comm,
+                                                  is_test);
+    }
+    else
+    {
+      scalar_time_integrator[i] =
+        ConvDiff::create_time_integrator<dim, Number>(scalar_operator[i],
+                                                      helpers_ale,
+                                                      scalar_postprocessor[i],
+                                                      application->scalars[i]->get_parameters(),
+                                                      mpi_comm,
+                                                      is_test);
+    }
 
     if(application->scalars[i]->get_parameters().restarted_simulation == false and
        application->scalars[i]->get_parameters().temporal_discretization ==
@@ -400,8 +419,8 @@ Driver<dim, Number>::setup()
       fluid_time_integrator->get_velocity_np_enriched());
 
     // k of the initial RANS solution: k criterion of the omega enrichment for the first psi
-    std::shared_ptr<ConvDiff::TimeIntBDF<dim, Number>> time_int_rans_setup =
-      std::dynamic_pointer_cast<ConvDiff::TimeIntBDF<dim, Number>>(
+    std::shared_ptr<RANS::TimeIntBDF<dim, Number>> time_int_rans_setup =
+      std::dynamic_pointer_cast<RANS::TimeIntBDF<dim, Number>>(
         scalar_time_integrator[rans_scalar_index]);
     AssertThrow(time_int_rans_setup != nullptr,
                 dealii::ExcMessage("Enrichment of RANS variables requires the BDF time integrator."));
@@ -894,8 +913,8 @@ Driver<dim, Number>::communicate_fluid_to_all_scalars() const
     auto const & function_enrichment_rans =
       scalar_operator[rans_scalar_index]->get_function_enrichment_rans();
 
-    std::shared_ptr<ConvDiff::TimeIntBDF<dim, Number>> time_int_rans =
-      std::dynamic_pointer_cast<ConvDiff::TimeIntBDF<dim, Number>>(
+    std::shared_ptr<RANS::TimeIntBDF<dim, Number>> time_int_rans =
+      std::dynamic_pointer_cast<RANS::TimeIntBDF<dim, Number>>(
         scalar_time_integrator[rans_scalar_index]);
     AssertThrow(time_int_rans != nullptr,
                 dealii::ExcMessage("Enrichment of RANS variables requires the BDF time integrator."));

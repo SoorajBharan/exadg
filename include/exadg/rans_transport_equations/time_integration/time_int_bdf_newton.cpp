@@ -22,8 +22,8 @@
 #include <array>
 #include <string>
 
-#include <exadg/convection_diffusion/spatial_discretization/operator.h>
-#include <exadg/convection_diffusion/time_integration/time_int_bdf_newton.h>
+#include <exadg/rans_transport_equations/spatial_discretization/operator.h>
+#include <exadg/rans_transport_equations/time_integration/time_int_bdf_newton.h>
 #include <exadg/convection_diffusion/user_interface/parameters.h>
 #include <exadg/operators/wall_modelling/function_enrichment_rans.h>
 #include <exadg/utilities/print_solver_results.h>
@@ -31,14 +31,14 @@
 
 namespace ExaDG
 {
-namespace ConvDiff
+namespace RANS
 {
 template<int dim, typename Number>
 TimeIntBDFNewton<dim, Number>::TimeIntBDFNewton(
   std::shared_ptr<Operator<dim, Number>>          operator_in,
   std::shared_ptr<HelpersALE<dim, Number> const>  helpers_ale_in,
-  std::shared_ptr<PostProcessorInterface<Number>> postprocessor_in,
-  Parameters const &                              param_in,
+  std::shared_ptr<ConvDiff::PostProcessorInterface<Number>> postprocessor_in,
+  ConvDiff::Parameters const &                              param_in,
   MPI_Comm const &                                mpi_comm_in,
   bool const                                      is_test_in)
   : TimeIntBDF<dim, Number>(operator_in,
@@ -72,18 +72,18 @@ TimeIntBDFNewton<dim, Number>::evaluate_residual(BlockVectorType &       residua
     print_residual_decomposition = false;
 
     BlockVectorType mass, linear, turbulence, rhs;
-    this->pde_operator->initialize_dof_vector(mass);
-    this->pde_operator->initialize_dof_vector(linear);
-    this->pde_operator->initialize_dof_vector(turbulence);
+    this->rans_operator->initialize_dof_vector(mass);
+    this->rans_operator->initialize_dof_vector(linear);
+    this->rans_operator->initialize_dof_vector(turbulence);
     rhs = constant_part;
 
     double const factor = this->bdf.get_gamma0() / this->get_time_step_size();
-    this->pde_operator->apply_mass_operator(mass, solution);
+    this->rans_operator->apply_mass_operator(mass, solution);
     mass *= factor;
-    this->pde_operator->apply_conv_diff_operator(linear, solution);
+    this->rans_operator->apply_conv_diff_operator(linear, solution);
     linear.add(-1.0, mass);
     if(this->param.turbulence_model_data.is_active)
-      this->pde_operator->evaluate_add_turbulence_newton_explicit(turbulence,
+      this->rans_operator->evaluate_add_turbulence_newton_explicit(turbulence,
                                                                   solution,
                                                                   this->get_next_time(),
                                                                   &velocity_np);
@@ -94,7 +94,7 @@ TimeIntBDFNewton<dim, Number>::evaluate_residual(BlockVectorType &       residua
                 << ", residual = b - f M Q - A Q + N(Q), per block:" << std::endl;
     for(unsigned int p = 0; p < parts.size(); ++p)
     {
-      this->pde_operator->apply_enrichment_projector(*parts[p]);
+      this->rans_operator->apply_enrichment_projector(*parts[p]);
       this->pcout << "    " << names[p] << ":";
       for(unsigned int b = 0; b < parts[p]->n_blocks(); ++b)
         this->pcout << "  " << parts[p]->block(b).l2_norm();
@@ -112,7 +112,7 @@ TimeIntBDFNewton<dim, Number>::evaluate_residual(BlockVectorType &       residua
 
   // (gamma_0/dt M + A) solution, homogeneous operator (mass scaling set by
   // update_conv_diff_operator())
-  this->pde_operator->apply_conv_diff_operator(residual, solution);
+  this->rans_operator->apply_conv_diff_operator(residual, solution);
 
   // constant_part - (gamma_0/dt M + A) solution
   residual.sadd(-1.0, 1.0, constant_part);
@@ -123,13 +123,13 @@ TimeIntBDFNewton<dim, Number>::evaluate_residual(BlockVectorType &       residua
 
   // + Newton_Explicit part of the turbulence terms treated Implicit, at solution
   if(this->param.turbulence_model_data.is_active)
-    this->pde_operator->evaluate_add_turbulence_newton_explicit(residual,
+    this->rans_operator->evaluate_add_turbulence_newton_explicit(residual,
                                                                 solution,
                                                                 this->get_next_time(),
                                                                 &velocity_np);
 
   // enrichment of RANS variables: W_tilde rows in range(P) (well-posed enrichment modes)
-  this->pde_operator->apply_enrichment_projector(residual);
+  this->rans_operator->apply_enrichment_projector(residual);
 
 #ifdef EXADG_PROFILE
   SectionProfile::lap("scal 2b residual: turbulence Newton_Explicit", t_prof);
@@ -146,10 +146,10 @@ TimeIntBDFNewton<dim, Number>::check_jacobian(BlockVectorType const & residual,
                                               double const            eps_scale) const
 {
   BlockVectorType direction, jacobian_direction, difference, solution_eps;
-  this->pde_operator->initialize_dof_vector(direction);
-  this->pde_operator->initialize_dof_vector(jacobian_direction);
-  this->pde_operator->initialize_dof_vector(difference);
-  this->pde_operator->initialize_dof_vector(solution_eps);
+  this->rans_operator->initialize_dof_vector(direction);
+  this->rans_operator->initialize_dof_vector(jacobian_direction);
+  this->rans_operator->initialize_dof_vector(difference);
+  this->rans_operator->initialize_dof_vector(solution_eps);
 
   // fixed direction d with O(1) entries in all blocks (k, omega_bar, omega_tilde, ...)
   if(direction_in != nullptr)
@@ -169,10 +169,10 @@ TimeIntBDFNewton<dim, Number>::check_jacobian(BlockVectorType const & residual,
   }
 
   // enrichment of RANS variables: W_tilde in range(P), the space of the linear systems
-  this->pde_operator->apply_enrichment_projector(direction);
+  this->rans_operator->apply_enrichment_projector(direction);
 
   // J d at the linearization point Q (set by the last evaluate_residual())
-  this->pde_operator->vmult(jacobian_direction, direction);
+  this->rans_operator->vmult(jacobian_direction, direction);
 
   // finite difference: J d ~ -(r(Q + eps d) - r(Q)) / eps
   double const eps = eps_scale * std::max(1.0, double(this->solution_np.linfty_norm()));
@@ -208,8 +208,8 @@ template<int dim, typename Number>
 void
 TimeIntBDFNewton<dim, Number>::print_residual_location(BlockVectorType const & residual) const
 {
-  auto const & dof_handler = this->pde_operator->get_dof_handler();
-  auto const & fer         = this->pde_operator->get_function_enrichment_rans();
+  auto const & dof_handler = this->rans_operator->get_dof_handler();
+  auto const & fer         = this->rans_operator->get_function_enrichment_rans();
   MPI_Comm const comm      = dof_handler.get_triangulation().get_communicator();
 
   // categories: 0 enriched + active, 1 enriched + switched off, 2 halo, 3 other
@@ -228,7 +228,7 @@ TimeIntBDFNewton<dim, Number>::print_residual_location(BlockVectorType const & r
     return 3;
   };
 
-  unsigned int const n_blocks = this->pde_operator->get_n_blocks();
+  unsigned int const n_blocks = this->rans_operator->get_n_blocks();
   std::vector<dealii::types::global_dof_index> dof_indices(dof_handler.get_fe().n_dofs_per_cell());
 
   this->pcout << "[residual location] time step " << this->get_time_step_number()
@@ -297,7 +297,7 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
   dealii::Timer timer;
   timer.restart();
 
-  Parameters const &         param       = this->param;
+  ConvDiff::Parameters const &         param       = this->param;
   Newton::SolverData const & newton_data = param.newton_solver_data;
 
   double const scaling_factor_mass = this->bdf.get_gamma0() / this->get_time_step_size();
@@ -318,7 +318,7 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
   this->assemble_right_hand_side(velocity_np);
 
   if(param.turbulence_model_data.is_active)
-    this->pde_operator->evaluate_add_turbulence_explicit(this->rhs_vector,
+    this->rans_operator->evaluate_add_turbulence_explicit(this->rhs_vector,
                                                          this->solution[0],
                                                          this->get_time(),
                                                          &velocity_np);
@@ -328,15 +328,15 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
 #endif
 
   // time t_{n+1}, mass scaling gamma_0/dt and velocity of the convection-diffusion operator
-  this->pde_operator->update_conv_diff_operator(this->get_next_time(),
+  this->rans_operator->update_conv_diff_operator(this->get_next_time(),
                                                 scaling_factor_mass,
                                                 &velocity_np);
 
   BlockVectorType residual, increment, solution_trial;
-  this->pde_operator->initialize_dof_vector(residual);
-  this->pde_operator->initialize_dof_vector(increment);
+  this->rans_operator->initialize_dof_vector(residual);
+  this->rans_operator->initialize_dof_vector(increment);
   if(param.newton_damping)
-    this->pde_operator->initialize_dof_vector(solution_trial);
+    this->rans_operator->initialize_dof_vector(solution_trial);
 
   // Q^0 = Q^n
   this->solution_np = this->solution[0];
@@ -387,7 +387,7 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
     auto t_prof_solve = SectionProfile::Clock::now();
 #endif
 
-    unsigned int const n_iter_linear_this = this->pde_operator->solve(increment,
+    unsigned int const n_iter_linear_this = this->rans_operator->solve(increment,
                                                                      residual,
                                                                      update_preconditioner,
                                                                      scaling_factor_mass,
@@ -419,7 +419,7 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
       {
         solution_trial = this->solution_np;
         solution_trial.add(step_length, increment);
-        this->pde_operator->enforce_positivity(solution_trial);
+        this->rans_operator->enforce_positivity(solution_trial);
 
         evaluate_residual(residual, solution_trial, this->rhs_vector, velocity_np);
         residual_norm_new = residual.l2_norm();
@@ -443,7 +443,7 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
     {
       // Q^{j+1} = Q^j + dQ
       this->solution_np.add(1.0, increment);
-      this->pde_operator->enforce_positivity(this->solution_np);
+      this->rans_operator->enforce_positivity(this->solution_np);
 
       evaluate_residual(residual, this->solution_np, this->rhs_vector, velocity_np);
       residual_norm = residual.l2_norm();
@@ -496,19 +496,19 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
   if(this->param.newton_diagnostics and this->param.turbulence_model_data.is_active)
   {
     BlockVectorType d, mass_d, part_d;
-    this->pde_operator->initialize_dof_vector(d);
-    this->pde_operator->initialize_dof_vector(mass_d);
-    this->pde_operator->initialize_dof_vector(part_d);
+    this->rans_operator->initialize_dof_vector(d);
+    this->rans_operator->initialize_dof_vector(mass_d);
+    this->rans_operator->initialize_dof_vector(part_d);
     d = this->solution_np;
     d.add(-1.0, this->solution[0]);
-    this->pde_operator->apply_enrichment_projector(d);
+    this->rans_operator->apply_enrichment_projector(d);
 
-    this->pde_operator->apply_mass_operator(mass_d, d);
+    this->rans_operator->apply_mass_operator(mass_d, d);
     mass_d *= scaling_factor_mass;
 
     // per block: numerator <d_b, (J_part d)_b>; total: sum over blocks / <d, f M d>
     auto const print_ratio = [&](std::string const & name, BlockVectorType & jd) {
-      this->pde_operator->apply_enrichment_projector(jd);
+      this->rans_operator->apply_enrichment_projector(jd);
       double numerator_total = 0.0, denominator_total = 0.0;
       this->pcout << "    " << name << ": numerator per block";
       for(unsigned int b = 0; b < d.n_blocks(); ++b)
@@ -535,7 +535,7 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
     this->pcout << std::endl;
 
     // A: conv-diff operator without the mass (masked molecular diffusion)
-    this->pde_operator->apply_conv_diff_operator(part_d, d);
+    this->rans_operator->apply_conv_diff_operator(part_d, d);
     part_d.add(-1.0, mass_d);
     print_ratio("A (conv-diff)", part_d);
 
@@ -544,7 +544,7 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
     for(unsigned int p = 0; p < names.size(); ++p)
     {
       part_d = 0.0;
-      this->pde_operator->apply_add_turbulence_jacobian_part(part_d, d, p);
+      this->rans_operator->apply_add_turbulence_jacobian_part(part_d, d, p);
       print_ratio(names[p], part_d);
     }
 
@@ -553,17 +553,17 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
     d_column = 0.0;
     d_column.block(0) = d.block(0);
     part_d = 0.0;
-    this->pde_operator->apply_add_turbulence_jacobian_part(part_d, d_column, 1);
+    this->rans_operator->apply_add_turbulence_jacobian_part(part_d, d_column, 1);
     print_ratio("dissipation, k column", part_d);
     d_column = d;
     d_column.block(0) = 0.0;
     part_d = 0.0;
-    this->pde_operator->apply_add_turbulence_jacobian_part(part_d, d_column, 1);
+    this->rans_operator->apply_add_turbulence_jacobian_part(part_d, d_column, 1);
     print_ratio("dissipation, omega columns", part_d);
 
     // all turbulence parts together (check: sum of the parts)
     part_d = 0.0;
-    this->pde_operator->vmult(part_d, d);
+    this->rans_operator->vmult(part_d, d);
     part_d.add(-1.0, mass_d);
     print_ratio("J - f M (total)", part_d);
   }
@@ -572,13 +572,13 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
   // next evaluation of the turbulence terms, i.e. at the converged state of this step)
   if(this->param.newton_diagnostics and not this->param.newton_diagnostics_x_stations.empty() and
      this->get_time_step_number() % 10 == 0)
-    this->pde_operator->request_omega_balance(this->param.newton_diagnostics_x_stations,
+    this->rans_operator->request_omega_balance(this->param.newton_diagnostics_x_stations,
                                               this->get_time_step_number());
 
   // wall layer of the enriched variables: first 10 time steps, then every 20th
   if(this->param.newton_diagnostics and
      (this->get_time_step_number() <= 10 or this->get_time_step_number() % 20 == 0))
-    this->pde_operator->print_enrichment_wall_diagnostics(this->solution_np,
+    this->rans_operator->print_enrichment_wall_diagnostics(this->solution_np,
                                                           this->get_time_step_number());
 #endif
 
@@ -631,5 +631,5 @@ template class TimeIntBDFNewton<2, double>;
 template class TimeIntBDFNewton<3, float>;
 template class TimeIntBDFNewton<3, double>;
 
-} // namespace ConvDiff
+} // namespace RANS
 } // namespace ExaDG

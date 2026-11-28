@@ -23,7 +23,6 @@
 #define INCLUDE_EXADG_CONVECTION_DIFFUSION_TIME_INTEGRATION_CREATE_TIME_INTEGRATOR_H_
 
 #include <exadg/convection_diffusion/time_integration/time_int_bdf.h>
-#include <exadg/convection_diffusion/time_integration/time_int_bdf_newton.h>
 #include <exadg/convection_diffusion/time_integration/time_int_explicit_runge_kutta.h>
 #include <exadg/convection_diffusion/user_interface/parameters.h>
 
@@ -52,16 +51,9 @@ create_time_integrator(std::shared_ptr<Operator<dim, Number>>          pde_opera
   }
   else if(parameters.temporal_discretization == TemporalDiscretization::BDF)
   {
-    if(parameters.nonlinear_solver == NonlinearSolver::Newton)
-    {
-      time_integrator = std::make_shared<TimeIntBDFNewton<dim, Number>>(
-        pde_operator, helpers_ale, postprocessor, parameters, mpi_comm, is_test);
-    }
-    else
-    {
-      time_integrator = std::make_shared<TimeIntBDF<dim, Number>>(
-        pde_operator, helpers_ale, postprocessor, parameters, mpi_comm, is_test);
-    }
+    // linear solve per time step (Newton solver: RANS::create_time_integrator)
+    time_integrator = std::make_shared<TimeIntBDF<dim, Number>>(
+      pde_operator, helpers_ale, postprocessor, parameters, mpi_comm, is_test);
   }
   else
   {

@@ -920,15 +920,6 @@ Operator<dim, Number>::set_velocity_additional(VectorType const & velocity)
 }
 
 template<int dim, typename Number>
-void
-Operator<dim, Number>::rhs_add_cell_dirichlet(BlockVectorType & dst) const
-{
-  // no CellDirichlet boundaries in ConvDiff (RANS: RANS::Operator); called every time step by
-  // TimeIntBDF
-  (void)dst;
-}
-
-template<int dim, typename Number>
 std::shared_ptr<CombinedOperator<dim, Number>>
 Operator<dim, Number>::create_combined_operator() const
 {
@@ -945,53 +936,6 @@ Operator<dim, Number>::evaluate_convective_term_additional(BlockVectorType &    
   (void)dst;
   (void)src;
   (void)time;
-}
-
-template<int dim, typename Number>
-void
-Operator<dim, Number>::rhs_add_turbulence(BlockVectorType &       dst,
-                                          BlockVectorType const & solution_n,
-                                          double const            time_n,
-                                          double const            time,
-                                          VectorType const *      velocity) const
-{
-  (void)dst;
-  (void)solution_n;
-  (void)time_n;
-  (void)time;
-  (void)velocity;
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5
-  AssertThrow(false, dealii::ExcMessage("rhs_add_turbulence(): only in RANS::Operator."));
-}
-
-template<int dim, typename Number>
-void
-Operator<dim, Number>::evaluate_add_turbulence_explicit(BlockVectorType &       dst,
-                                                        BlockVectorType const & solution_n,
-                                                        double const            time_n,
-                                                        VectorType const *      velocity) const
-{
-  (void)dst;
-  (void)solution_n;
-  (void)time_n;
-  (void)velocity;
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5
-  AssertThrow(false, dealii::ExcMessage("evaluate_add_turbulence_explicit(): only in RANS::Operator."));
-}
-
-template<int dim, typename Number>
-void
-Operator<dim, Number>::evaluate_add_turbulence_newton_explicit(BlockVectorType &       dst,
-                                                               BlockVectorType const & solution,
-                                                               double const            time,
-                                                               VectorType const * velocity) const
-{
-  (void)dst;
-  (void)solution;
-  (void)time;
-  (void)velocity;
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5
-  AssertThrow(false, dealii::ExcMessage("evaluate_add_turbulence_newton_explicit(): only in RANS::Operator."));
 }
 
 template<int dim, typename Number>
@@ -1019,37 +963,6 @@ Operator<dim, Number>::apply_inverse_mass_operator(BlockVectorType & dst,
 {
   for(unsigned int b = 0; b < n_blocks; ++b)
     inverse_mass_operator.apply(dst.block(b), src.block(b));
-}
-
-// transitional (RANS refactor): the following four functions are no-ops in ConvDiff (no
-// enrichment), implemented by RANS::Operator; removed in R5
-template<int dim, typename Number>
-void
-Operator<dim, Number>::apply_enrichment_projector(BlockVectorType & vector) const
-{
-  (void)vector;
-}
-
-template<int dim, typename Number>
-void
-Operator<dim, Number>::initialize_enrichment(BlockVectorType & solution) const
-{
-  (void)solution;
-}
-
-template<int dim, typename Number>
-void
-Operator<dim, Number>::project_enrichment_history(BlockVectorType & solution) const
-{
-  (void)solution;
-}
-
-template<int dim, typename Number>
-void
-Operator<dim, Number>::set_enrichment_turbulent_kinetic_energy(
-  BlockVectorType const & solution) const
-{
-  (void)solution;
 }
 
 template<int dim, typename Number>
@@ -1492,17 +1405,6 @@ Operator<dim, Number>::get_constraints() const
   return affine_constraints;
 }
 
-#ifdef EXADG_DEBUG
-template<int dim, typename Number>
-void
-Operator<dim, Number>::print_enrichment_wall_diagnostics(BlockVectorType const & solution,
-                                                         unsigned int const time_step_number) const
-{
-  (void)solution;
-  (void)time_step_number;
-}
-#endif
-
 template<int dim, typename Number>
 void
 Operator<dim, Number>::get_solution_for_output(BlockVectorType &       dst,
@@ -1631,13 +1533,6 @@ Operator<dim, Number>::apply_modal_filter(BlockVectorType & solution) const
 {
   for(unsigned int b = 0; b < n_blocks; ++b)
     modal_filter.apply_filter(solution.block(b));
-}
-
-template<int dim, typename Number>
-void
-Operator<dim, Number>::enforce_positivity(BlockVectorType & solution) const
-{
-  (void)solution;
 }
 
 template class Operator<2, float>;
