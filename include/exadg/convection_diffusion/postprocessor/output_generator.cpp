@@ -158,82 +158,23 @@ OutputGenerator<dim, Number>::setup(dealii::DoFHandler<dim> const & dof_handler_
 
 template<int dim, typename Number>
 void
-OutputGenerator<dim, Number>::setup(dealii::DoFHandler<dim> const &
-                                    dof_handler_in,
-                                    dealii::Mapping<dim> const &    mapping_in,
-                                    OutputData const &
-                                    output_data_in,
-                                    TurbulenceModelData const &
-                                    turbulence_model_data_in)
-{
-  turbulence_model_data = turbulence_model_data_in;
-
-  setup(dof_handler_in, mapping_in, output_data_in);
-}
-
-
-template<int dim, typename Number>
-void
-OutputGenerator<dim, Number>::evaluate(BlockVectorType const & solution,
-                                       std::vector<dealii::SmartPointer<SolutionField<dim, Number>>> const & additional_fields,
-                                       double const       time,
-                                       bool const         unsteady)
+OutputGenerator<dim, Number>::evaluate(
+  BlockVectorType const &                                               solution,
+  std::vector<std::string> const &                                      solution_names,
+  std::vector<dealii::SmartPointer<SolutionField<dim, Number>>> const & additional_fields,
+  double const                                                          time,
+  bool const                                                            unsteady)
 {
   print_write_output_time(time, time_control.get_counter(), unsteady, mpi_comm);
 
-  write_output<dim>(
-    output_data,
-    *dof_handler,
-    *mapping,
-    solution,
-    get_solution_names(solution.n_blocks()),
-    additional_fields,
-    time_control.get_counter(),
-    mpi_comm);
-}
-
-template<int dim, typename Number>
-std::vector<std::string>
-OutputGenerator<dim, Number>::get_solution_names(unsigned int const n_blocks) const
-{
-  std::vector<std::string> names(n_blocks);
-
-  if(turbulence_model_data.is_active)
-  {
-    std::vector<std::string> variable_names;
-
-    if(turbulence_model_data.turbulence_model ==
-      TurbulenceEddyViscosityModel::StandardKEpsilon)
-      variable_names = {"tke", "epsilon"};
-    else if(turbulence_model_data.turbulence_model ==
-        TurbulenceEddyViscosityModel::StandardKOmega1988 or
-        turbulence_model_data.turbulence_model ==
-        TurbulenceEddyViscosityModel::StandardKOmega2006)
-      variable_names = {"tke", "omega"};
-
-    if(variable_names.size() == n_blocks)
-    {
-      for(unsigned int b = 0; b < n_blocks; ++b)
-      {
-        bool const logarithmic =
-          b < turbulence_model_data.positivity_preserving_limiter.size() and
-          turbulence_model_data.positivity_preserving_limiter[b] ==
-          PositivityPreservingLimiter::LogarithmicTransportVariable;
-
-        names[b] = (logarithmic ? "ln_" : "") + variable_names[b];
-      }
-
-      return names;
-    }
-  } 
-
-  for(unsigned int b = 0; b < n_blocks; ++b)
-  {
-    names[b] = (n_blocks == 1) ? "solution" : "solution_" +
-      dealii::Utilities::int_to_string(b);
-  }
-
-  return names;
+  write_output<dim>(output_data,
+                    *dof_handler,
+                    *mapping,
+                    solution,
+                    solution_names,
+                    additional_fields,
+                    time_control.get_counter(),
+                    mpi_comm);
 }
 
 template class OutputGenerator<2, float>;

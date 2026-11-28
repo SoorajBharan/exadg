@@ -19,27 +19,19 @@
  *  ______________________________________________________________________
  */
 
-#ifndef INCLUDE_CONVECTION_DIFFUSION_EQUATIONS_POSTPROCESSOR_H_
-#define INCLUDE_CONVECTION_DIFFUSION_EQUATIONS_POSTPROCESSOR_H_
+#ifndef INCLUDE_EXADG_CONVECTION_DIFFUSION_POSTPROCESSOR_POSTPROCESSOR_H_
+#define INCLUDE_EXADG_CONVECTION_DIFFUSION_POSTPROCESSOR_POSTPROCESSOR_H_
 
 // deal.II
 #include <deal.II/lac/la_parallel_vector.h>
 
 // ExaDG
-#include <exadg/postprocessor/error_calculation.h>
-#include <exadg/postprocessor/output_data_base.h>
 #include <exadg/convection_diffusion/postprocessor/output_generator.h>
 #include <exadg/convection_diffusion/postprocessor/postprocessor_base.h>
-#include <exadg/convection_diffusion/user_interface/analytical_solution.h>
-
-#include <exadg/rans_transport_equations/spatial_discretization/turbulence_model.h>
 #include <exadg/convection_diffusion/spatial_discretization/operator.h>
-
-#include <exadg/convection_diffusion/postprocessor/line_plot_calculation.h>
-#include <exadg/convection_diffusion/postprocessor/line_plot_data.h>
-#include "line_plot_calculation.h"
-
-#include <exadg/rans_transport_equations/user_interface/turbulence_model_data.h>
+#include <exadg/convection_diffusion/user_interface/analytical_solution.h>
+#include <exadg/postprocessor/error_calculation.h>
+#include <exadg/postprocessor/output_data_base.h>
 
 namespace ExaDG
 {
@@ -54,7 +46,6 @@ struct PostProcessorData
 
   OutputData                output_data;
   ErrorCalculationData<dim> error_data;
-  LinePlotData<dim>         line_plot_data;
 };
 
 template<int dim, typename Number>
@@ -63,7 +54,7 @@ class PostProcessor : public PostProcessorBase<dim, Number>
 protected:
   typedef PostProcessorBase<dim, Number> Base;
 
-  typedef typename Base::VectorType VectorType;
+  typedef typename Base::VectorType      VectorType;
   typedef typename Base::BlockVectorType BlockVectorType;
 
 public:
@@ -76,36 +67,40 @@ public:
   setup_after_coarsening_and_refinement() override;
 
   void
-  do_postprocessing(BlockVectorType const &     solution,
-                    double const           time             = 0.0,
-                    types::time_step const time_step_number = numbers::steady_timestep) override;
+  do_postprocessing(BlockVectorType const & solution,
+                    double const            time             = 0.0,
+                    types::time_step const  time_step_number = numbers::steady_timestep) override;
 
 protected:
   MPI_Comm const mpi_comm;
 
+  /*
+   * Hooks of a derived postprocessor (e.g. RANS::PostProcessor):
+   *
+   * get_solution_names(): name of each block in the VTU output (ConvDiff: "solution",
+   *   "solution_0", ...)
+   * add_additional_fields(): additional VTU fields, start of do_postprocessing()
+   * do_postprocessing_additional(): end of do_postprocessing()
+   */
+  virtual std::vector<std::string>
+  get_solution_names(unsigned int const n_blocks) const;
+
+  virtual void
+  add_additional_fields(std::vector<dealii::SmartPointer<SolutionField<dim, Number>>> & fields);
+
+  virtual void
+  do_postprocessing_additional(BlockVectorType const & solution,
+                               double const            time,
+                               types::time_step const  time_step_number);
+
 private:
-  void
-  initialize_additional_fields();
-
-  void
-  invalidate_additional_fields();
-
   PostProcessorData<dim> pp_data;
 
-  OutputGenerator<dim, Number> output_generator;
+  OutputGenerator<dim, Number>                               output_generator;
   std::vector<std::shared_ptr<ErrorCalculator<dim, Number>>> error_calculators;
-
-  SolutionField<dim, Number> eddy_viscosity;
-
-  dealii::SmartPointer<Operator<dim, Number> const> conv_diff_operator;
-
-  VectorType nu_t;
-
-  std::shared_ptr<LinePlotCalculator<dim, Number>> line_plot_calculator;
 };
 
 } // namespace ConvDiff
 } // namespace ExaDG
 
-
-#endif /* INCLUDE_RANS_EQUATIONS_POSTPROCESSOR_H_ */
+#endif /* INCLUDE_EXADG_CONVECTION_DIFFUSION_POSTPROCESSOR_POSTPROCESSOR_H_ */

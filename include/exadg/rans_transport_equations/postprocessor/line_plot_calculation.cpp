@@ -23,13 +23,13 @@
 #include <fstream>
 
 // ExaDG
-#include <exadg/convection_diffusion/postprocessor/line_plot_calculation.h>
+#include <exadg/rans_transport_equations/postprocessor/line_plot_calculation.h>
 #include <exadg/postprocessor/solution_interpolation.h>
 #include <exadg/utilities/create_directories.h>
 
 namespace ExaDG
 {
-namespace ConvDiff
+namespace RANS
 {
 template<int dim, typename Number>
 LinePlotCalculator<dim, Number>::LinePlotCalculator(MPI_Comm const & comm)
@@ -199,5 +199,5 @@ template class LinePlotCalculator<2, double>;
 template class LinePlotCalculator<3, float>;
 template class LinePlotCalculator<3, double>;
 
-} // namespace IncNS
+} // namespace RANS
 } // namespace ExaDG

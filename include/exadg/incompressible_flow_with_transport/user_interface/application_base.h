@@ -40,6 +40,7 @@
 #include <exadg/convection_diffusion/user_interface/boundary_descriptor.h>
 #include <exadg/convection_diffusion/user_interface/field_functions.h>
 #include <exadg/convection_diffusion/user_interface/parameters.h>
+#include <exadg/rans_transport_equations/postprocessor/postprocessor.h>
 
 #include <exadg/operators/resolution_parameters.h>
 #include <exadg/postprocessor/output_parameters.h>

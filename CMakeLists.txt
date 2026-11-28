@@ -124,7 +124,6 @@ SET(TARGET_SRC
      include/exadg/convection_diffusion/time_integration/driver_steady_problems.cpp
      include/exadg/convection_diffusion/postprocessor/postprocessor.cpp
      include/exadg/convection_diffusion/postprocessor/output_generator.cpp
-     include/exadg/convection_diffusion/postprocessor/line_plot_calculation.cpp
      include/exadg/postprocessor/output_generator_scalar.cpp
      include/exadg/postprocessor/pointwise_output_generator_base.cpp
      include/exadg/convection_diffusion/driver.cpp
@@ -135,6 +134,8 @@ SET(TARGET_SRC
      include/exadg/rans_transport_equations/spatial_discretization/operator.cpp
      include/exadg/rans_transport_equations/time_integration/time_int_bdf.cpp
      include/exadg/rans_transport_equations/time_integration/time_int_bdf_newton.cpp
+     include/exadg/rans_transport_equations/postprocessor/line_plot_calculation.cpp
+     include/exadg/rans_transport_equations/postprocessor/postprocessor.cpp
      # incompressible Navier-Stokes equations
      include/exadg/incompressible_navier_stokes/user_interface/parameters.cpp
      include/exadg/incompressible_navier_stokes/spatial_discretization/operators/convective_operator.cpp

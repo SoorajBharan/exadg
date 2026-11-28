@@ -19,8 +19,8 @@
  *  ______________________________________________________________________
  */
 
-#ifndef INCLUDE_EXADG_CONVECTION_DIFFUSION_POSTPROCESSOR_LINE_PLOT_DATA_H_
-#define INCLUDE_EXADG_CONVECTION_DIFFUSION_POSTPROCESSOR_LINE_PLOT_DATA_H_
+#ifndef INCLUDE_EXADG_RANS_TRANSPORT_EQUATIONS_POSTPROCESSOR_LINE_PLOT_DATA_H_
+#define INCLUDE_EXADG_RANS_TRANSPORT_EQUATIONS_POSTPROCESSOR_LINE_PLOT_DATA_H_
 
 // deal.II
 #include <deal.II/base/point.h>
@@ -34,7 +34,7 @@
 
 namespace ExaDG
 {
-namespace ConvDiff
+namespace RANS
 {
 enum class QuantityType
 {
@@ -162,7 +162,17 @@ struct LinePlotDataStatistics : public LinePlotDataBase<dim>
 };
 
 
-} // namespace IncNS
+} // namespace RANS
+namespace ConvDiff
+{
+using RANS::Line;
+using RANS::LinePlotData;
+using RANS::LinePlotDataBase;
+using RANS::LinePlotDataStatistics;
+using RANS::Quantity;
+using RANS::QuantityType;
+} // namespace ConvDiff
+
 } // namespace ExaDG
 
-#endif /* INCLUDE_EXADG_INCOMPRESSIBLE_NAVIER_STOKES_POSTPROCESSOR_LINE_PLOT_DATA_H_ */
+#endif /* INCLUDE_EXADG_RANS_TRANSPORT_EQUATIONS_POSTPROCESSOR_LINE_PLOT_DATA_H_ */

@@ -19,8 +19,8 @@
  *  ______________________________________________________________________
  */
 
-#ifndef INCLUDE_EXADG_CONVECTION_DIFFUSION_POSTPROCESSOR_LINE_PLOT_CALCULATION_H_
-#define INCLUDE_EXADG_CONVECTION_DIFFUSION_POSTPROCESSOR_LINE_PLOT_CALCULATION_H_
+#ifndef INCLUDE_EXADG_RANS_TRANSPORT_EQUATIONS_POSTPROCESSOR_LINE_PLOT_CALCULATION_H_
+#define INCLUDE_EXADG_RANS_TRANSPORT_EQUATIONS_POSTPROCESSOR_LINE_PLOT_CALCULATION_H_
 
 // deal.II
 #include <deal.II/dofs/dof_handler.h>
@@ -28,11 +28,11 @@
 #include <deal.II/lac/la_parallel_block_vector.h>
 
 // ExaDG
-#include <exadg/convection_diffusion/postprocessor/line_plot_data.h>
+#include <exadg/rans_transport_equations/postprocessor/line_plot_data.h>
 
 namespace ExaDG
 {
-namespace ConvDiff
+namespace RANS
 {
 /*
  *  Evaluate quantities along lines.
@@ -76,7 +76,7 @@ private:
   LinePlotData<dim> data;
 };
 
-} // namespace IncNS
+} // namespace RANS
 } // namespace ExaDG
 
 #endif /* INCLUDE_EXADG_INCOMPRESSIBLE_NAVIER_STOKES_POSTPROCESSOR_LINE_PLOT_CALCULATION_H_ */
