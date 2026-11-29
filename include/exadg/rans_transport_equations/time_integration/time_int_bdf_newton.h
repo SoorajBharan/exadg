@@ -60,7 +60,7 @@ public:
   TimeIntBDFNewton(std::shared_ptr<Operator<dim, Number>>          operator_in,
                    std::shared_ptr<HelpersALE<dim, Number> const>  helpers_ale_in,
                    std::shared_ptr<ConvDiff::PostProcessorInterface<Number>> postprocessor_in,
-                   ConvDiff::Parameters const &                              param_in,
+                   Parameters const &                              param_in,
                    MPI_Comm const &                                mpi_comm_in,
                    bool const                                      is_test_in);
 

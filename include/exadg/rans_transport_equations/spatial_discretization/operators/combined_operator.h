@@ -73,6 +73,11 @@ public:
   set_cells_without_diffusion(
     std::function<bool(dealii::types::global_cell_index)> const & is_without_diffusion);
 
+  // CellDirichlet boundaries of this transport variable (before initialize())
+  void
+  set_cell_dirichlet_boundaries(
+    std::map<dealii::types::boundary_id, std::shared_ptr<dealii::Function<dim>>> const & cell_dirichlet_bc_in);
+
 protected:
   // CellDirichlet cells from the boundary conditions (end of initialize())
   void
@@ -116,6 +121,8 @@ private:
   // enrichment of RANS variables: true for the cells without molecular diffusion (enriched wall
   // cells); empty: diffusion on all cells
   std::function<bool(dealii::types::global_cell_index)> cells_without_diffusion;
+  // CellDirichlet functions of this transport variable (empty: no CellDirichlet boundary)
+  std::map<dealii::types::boundary_id, std::shared_ptr<dealii::Function<dim>>> cell_dirichlet_bc;
 };
 
 } // namespace RANS

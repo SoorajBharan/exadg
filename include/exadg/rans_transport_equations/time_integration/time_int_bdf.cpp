@@ -21,6 +21,7 @@
 
 // ExaDG
 #include <exadg/convection_diffusion/user_interface/parameters.h>
+#include <exadg/rans_transport_equations/user_interface/parameters.h>
 #include <exadg/rans_transport_equations/time_integration/time_int_bdf.h>
 
 namespace ExaDG
@@ -32,7 +33,7 @@ TimeIntBDF<dim, Number>::TimeIntBDF(
   std::shared_ptr<Operator<dim, Number>>                    operator_in,
   std::shared_ptr<HelpersALE<dim, Number> const>            helpers_ale_in,
   std::shared_ptr<ConvDiff::PostProcessorInterface<Number>> postprocessor_in,
-  ConvDiff::Parameters const &                              param_in,
+  Parameters const &                              param_in,
   MPI_Comm const &                                          mpi_comm_in,
   bool const                                                is_test_in)
   : ConvDiff::TimeIntBDF<dim, Number>(operator_in,
@@ -41,7 +42,8 @@ TimeIntBDF<dim, Number>::TimeIntBDF(
                                       param_in,
                                       mpi_comm_in,
                                       is_test_in),
-    rans_operator(operator_in)
+    rans_operator(operator_in),
+    rans_param(param_in)
 {
   AssertThrow(param_in.turbulence_model_data.is_active,
               dealii::ExcMessage("RANS::TimeIntBDF: turbulence model is not active."));

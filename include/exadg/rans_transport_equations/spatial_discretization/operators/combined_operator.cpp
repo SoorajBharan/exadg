@@ -69,6 +69,15 @@ CombinedOperator<dim, Number>::set_cells_without_diffusion(
 }
 
 template<int dim, typename Number>
+void
+CombinedOperator<dim, Number>::set_cell_dirichlet_boundaries(
+  std::map<dealii::types::boundary_id, std::shared_ptr<dealii::Function<dim>>> const &
+    cell_dirichlet_bc_in)
+{
+  cell_dirichlet_bc = cell_dirichlet_bc_in;
+}
+
+template<int dim, typename Number>
 bool
 CombinedOperator<dim, Number>::has_cells_without_diffusion() const
 {
@@ -90,7 +99,7 @@ CombinedOperator<dim, Number>::setup_cell_dirichlet()
   cell_dirichlet_mask.clear();
   cell_dirichlet_mask_per_id.clear();
 
-  if(this->operator_data.bc == nullptr or this->operator_data.bc->cell_dirichlet_bc.empty())
+  if(cell_dirichlet_bc.empty())
     return;
 
   dealii::MatrixFree<dim, Number> const & mf   = *this->matrix_free;
@@ -100,7 +109,7 @@ CombinedOperator<dim, Number>::setup_cell_dirichlet()
   unsigned int const n_batches = mf.n_cell_batches() + mf.n_ghost_cell_batches();
 
   cell_dirichlet_mask.assign(n_batches, zero);
-  for(auto const & [boundary_id, g] : this->operator_data.bc->cell_dirichlet_bc)
+  for(auto const & [boundary_id, g] : cell_dirichlet_bc)
   {
     (void)g;
     cell_dirichlet_mask_per_id[boundary_id].assign(n_batches, zero);
@@ -140,7 +149,7 @@ void
 CombinedOperator<dim, Number>::rhs_add_cell_dirichlet(VectorType & dst) const
 {
   // same decision on all MPI ranks (cell_loop communicates)
-  if(this->operator_data.bc == nullptr or this->operator_data.bc->cell_dirichlet_bc.empty())
+  if(cell_dirichlet_bc.empty())
     return;
 
   AssertThrow(cell_dirichlet_penalty > 0.0,
@@ -186,7 +195,7 @@ CombinedOperator<dim, Number>::cell_loop_rhs_cell_dirichlet(
     {
       scalar g_value = dealii::make_vectorized_array<Number>(0.0);
 
-      for(auto const & [boundary_id, g] : this->operator_data.bc->cell_dirichlet_bc)
+      for(auto const & [boundary_id, g] : cell_dirichlet_bc)
       {
         scalar const mask_id = cell_dirichlet_mask_per_id.find(boundary_id)->second[cell];
 

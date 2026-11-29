@@ -26,6 +26,7 @@
 #include <exadg/rans_transport_equations/time_integration/time_int_bdf_newton.h>
 #include <exadg/convection_diffusion/user_interface/parameters.h>
 #include <exadg/rans_transport_equations/time_integration/time_int_bdf.h>
+#include <exadg/rans_transport_equations/user_interface/parameters.h>
 
 namespace ExaDG
 {
@@ -41,7 +42,7 @@ std::shared_ptr<TimeIntBase>
 create_time_integrator(std::shared_ptr<Operator<dim, Number>>                    pde_operator,
                        std::shared_ptr<HelpersALE<dim, Number> const>            helpers_ale,
                        std::shared_ptr<ConvDiff::PostProcessorInterface<Number>> postprocessor,
-                       ConvDiff::Parameters const &                              parameters,
+                       Parameters const &                              parameters,
                        MPI_Comm const &                                          mpi_comm,
                        bool const                                                is_test)
 {
@@ -50,7 +51,7 @@ create_time_integrator(std::shared_ptr<Operator<dim, Number>>                   
   AssertThrow(parameters.temporal_discretization == ConvDiff::TemporalDiscretization::BDF,
               dealii::ExcMessage("RANS: only BDF time integration is implemented."));
 
-  if(parameters.nonlinear_solver == ConvDiff::NonlinearSolver::Newton)
+  if(parameters.nonlinear_solver == NonlinearSolver::Newton)
   {
     time_integrator = std::make_shared<TimeIntBDFNewton<dim, Number>>(
       pde_operator, helpers_ale, postprocessor, parameters, mpi_comm, is_test);

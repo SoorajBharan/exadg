@@ -66,9 +66,9 @@ Driver<dim, Number>::setup()
   // SolverType might be Steady for the fluid problem in order to be able
   // to neglect the inertial term in the fluid equations. The overall coupled
   // flow-transport problem is then still a transient/unsteady problem.
-  for(unsigned int i = 0; i < application->scalars.size(); ++i)
+  for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
   {
-    AssertThrow(application->scalars[i]->get_parameters().problem_type ==
+    AssertThrow(get_scalar_application(i)->get_parameters().problem_type ==
                   ConvDiff::ProblemType::Unsteady,
                 dealii::ExcMessage("ProblemType must be unsteady!"));
   }
@@ -107,7 +107,7 @@ Driver<dim, Number>::setup()
       matrix_free->update_mapping(*ale_mapping->get_mapping());
 
       fluid_operator->update_after_grid_motion(false /* update_matrix_free */);
-      for(unsigned int i = 0; i < application->scalars.size(); ++i)
+      for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
         scalar_operator[i]->update_after_grid_motion(false /* update_matrix_free */);
     };
 
@@ -150,7 +150,7 @@ Driver<dim, Number>::setup()
     AssertThrow(false, dealii::ExcMessage("Not implemented."));
   }
 
-  unsigned int const n_scalars = application->scalars.size();
+  unsigned int const n_scalars = get_number_of_scalar_applications();
 
   scalar_operator.resize(n_scalars);
   scalar_postprocessor.resize(n_scalars);
@@ -159,19 +159,21 @@ Driver<dim, Number>::setup()
   // initialize convection-diffusion operator
   for(unsigned int i = 0; i < n_scalars; ++i)
   {
-    // RANS scalar (active turbulence model): RANS::Operator, otherwise ConvDiff::Operator; both
-    // are used through the ConvDiff::Operator interface
-    if(application->scalars[i]->get_parameters().turbulence_model_data.is_active)
+    // RANS transport equations (application->rans, the last entry): RANS::Operator, otherwise
+    // ConvDiff::Operator; both are used through the ConvDiff::Operator interface
+    if(application->rans and i == application->scalars.size())
     {
-      scalar_operator[i] = std::make_shared<RANS::Operator<dim, Number>>(
+      rans_operator = std::make_shared<RANS::Operator<dim, Number>>(
         grid,
         dynamic_mapping,
         ale ? ale_multigrid_mappings : multigrid_mappings,
-        application->scalars[i]->get_boundary_descriptor(),
-        application->scalars[i]->get_field_functions(),
-        application->scalars[i]->get_parameters(),
+        application->rans->get_rans_boundary_descriptor(),
+        get_scalar_application(i)->get_field_functions(),
+        application->rans->get_parameters(),
         "scalar" + std::to_string(i),
         mpi_comm);
+
+      scalar_operator[i] = rans_operator;
     }
     else
     {
@@ -179,9 +181,9 @@ Driver<dim, Number>::setup()
         grid,
         dynamic_mapping,
         ale ? ale_multigrid_mappings : multigrid_mappings,
-        application->scalars[i]->get_boundary_descriptor(),
-        application->scalars[i]->get_field_functions(),
-        application->scalars[i]->get_parameters(),
+        get_scalar_application(i)->get_boundary_descriptor(),
+        get_scalar_application(i)->get_field_functions(),
+        get_scalar_application(i)->get_parameters(),
         "scalar" + std::to_string(i),
         mpi_comm);
     }
@@ -193,26 +195,18 @@ Driver<dim, Number>::setup()
   for(unsigned int i = 0; i < n_scalars; ++i)
   {
     AssertThrow(
-      application->scalars[i]->get_parameters().use_cell_based_face_loops ==
+      get_scalar_application(i)->get_parameters().use_cell_based_face_loops ==
         application->fluid->get_parameters().use_cell_based_face_loops,
       dealii::ExcMessage(
         "Parameter use_cell_based_face_loops should be the same for fluid and scalar transport."));
   }
   
-  // Find the RANS scalar (the scalar with an active turbulence model, all its variables, e.g. k
-  // and omega, are the blocks of one BlockVector). It has to be known before the fluid operator
-  // is set up. Only one RANS scalar is allowed.
-  for(unsigned int i = 0; i < n_scalars; ++i)
-  {
-    if(application->scalars[i]->get_parameters().turbulence_model_data.is_active)
-    {
-      AssertThrow(not rans_enabled,
-                  dealii::ExcMessage("Only one scalar can solve the turbulence model."));
-
-      rans_enabled      = true;
-      rans_scalar_index = i;
-    }
-  }
+  // RANS transport equations (application->rans): the last entry of the internal scalar lists (all
+  // RANS variables, e.g. k and omega, are the blocks of one BlockVector). It has to be known before
+  // the fluid operator is set up.
+  rans_enabled = (application->rans != nullptr);
+  if(rans_enabled)
+    rans_scalar_index = application->scalars.size();
 
   if(application->fluid->get_parameters().boussinesq_term)
   {
@@ -221,13 +215,13 @@ Driver<dim, Number>::setup()
                 dealii::ExcMessage("Boussinesq term: the temperature (scalar 0) is missing."));
     AssertThrow(not(rans_enabled and rans_scalar_index == 0),
                 dealii::ExcMessage("Boussinesq term: scalar 0 is the temperature, the turbulence model has to be solved by another scalar."));
-    AssertThrow(application->scalars[0]->get_parameters().number_of_transport_variables == 1,
+    AssertThrow(get_scalar_application(0)->get_parameters().number_of_transport_variables == 1,
                 dealii::ExcMessage("Boussinesq term: the temperature (scalar 0) has to be a single transport variable."));
   }
 
   if(rans_enabled)
   {
-    AssertThrow(application->scalars[rans_scalar_index]->get_parameters().temporal_discretization ==
+    AssertThrow(application->rans->get_parameters().temporal_discretization ==
                 ConvDiff::TemporalDiscretization::BDF,
                 dealii::ExcMessage("Turbulence model: use TemporalDiscretization::BDF for the RANS scalar."));
   }
@@ -236,15 +230,15 @@ Driver<dim, Number>::setup()
   {
     for(unsigned int i = 0; i < n_scalars; ++i)
     {
-      AssertThrow(not application->scalars[i]->get_parameters().enable_adaptivity,
+      AssertThrow(not get_scalar_application(i)->get_parameters().enable_adaptivity,
                   dealii::ExcMessage("Adaptive mesh refinement of the coupled solver is set in the fluid parameters; set enable_adaptivity = false for the scalars."));
-      AssertThrow(application->scalars[i]->get_parameters().temporal_discretization == ConvDiff::TemporalDiscretization::BDF,
+      AssertThrow(get_scalar_application(i)->get_parameters().temporal_discretization == ConvDiff::TemporalDiscretization::BDF,
                   dealii::ExcMessage("Adaptive mesh refinement: the scalars need BDF time integration."));
     }
 
 
     if(rans_enabled)
-      AssertThrow(not application->scalars[rans_scalar_index]->get_parameters().turbulence_model_data.omega_enrichment,
+      AssertThrow(not application->rans->get_parameters().turbulence_model_data.omega_enrichment,
                   dealii::ExcMessage("Combination of adaptive mesh refinement and the enrichment of omega not implemented yet."));
   }
 
@@ -257,10 +251,10 @@ Driver<dim, Number>::setup()
   // Enrichment of omega in the wall cells of the velocity enrichment:
   //   omega_h = omega_bar + psi_omega omega_tilde,  W_h = W_bar + ln(psi_omega) W_tilde (ln omega)
   if(rans_enabled and
-     application->scalars[rans_scalar_index]->get_parameters().turbulence_model_data.omega_enrichment)
+     application->rans->get_parameters().turbulence_model_data.omega_enrichment)
   {
     auto const & turbulence_data =
-      application->scalars[rans_scalar_index]->get_parameters().turbulence_model_data;
+      application->rans->get_parameters().turbulence_model_data;
 
     AssertThrow(fluid_operator->get_wall_enrichment_enabled(),
                 dealii::ExcMessage("omega_enrichment requires the wall enrichment of the fluid."));
@@ -294,16 +288,16 @@ Driver<dim, Number>::setup()
                                               turbulence_data.omega_enrichment_k_plus_off,
                                               turbulence_data.omega_enrichment_off_wall_condition);
     function_enrichment_rans->initialize(*grid->triangulation,
-                                         scalar_operator[rans_scalar_index]->get_mapping(),
-                                         scalar_operator[rans_scalar_index]->get_dof_handler(),
-                                         scalar_operator[rans_scalar_index]->get_dof_handler_eddy_viscosity());
+                                         rans_operator->get_mapping(),
+                                         rans_operator->get_dof_handler(),
+                                         rans_operator->get_dof_handler_eddy_viscosity());
 
-    scalar_operator[rans_scalar_index]->set_function_enrichment_rans(function_enrichment_rans);
+    rans_operator->set_function_enrichment_rans(function_enrichment_rans);
   }
 
   // after set_function_enrichment_rans(): same blocks as the solution of the time integrator
   if(rans_enabled)
-    scalar_operator[rans_scalar_index]->initialize_dof_vector(rans_solution_extrapolated);
+    rans_operator->initialize_dof_vector(rans_solution_extrapolated);
 
   // setup postprocessor
   fluid_postprocessor = application->fluid->create_postprocessor();
@@ -311,7 +305,7 @@ Driver<dim, Number>::setup()
 
   for(unsigned int i = 0; i < n_scalars; ++i)
   {
-    scalar_postprocessor[i] = application->scalars[i]->create_postprocessor();
+    scalar_postprocessor[i] = get_scalar_application(i)->create_postprocessor();
     scalar_postprocessor[i]->setup(*scalar_operator[i]);
   }
 
@@ -369,18 +363,19 @@ Driver<dim, Number>::setup()
     // initialize time integrator (RANS scalar: time integrator of the RANS transport equations)
     if(rans_enabled and i == rans_scalar_index)
     {
-      std::shared_ptr<RANS::Operator<dim, Number>> const rans_operator =
-        std::dynamic_pointer_cast<RANS::Operator<dim, Number>>(scalar_operator[i]);
-      AssertThrow(rans_operator != nullptr,
-                  dealii::ExcMessage("RANS scalar: operator is not a RANS::Operator."));
-
       scalar_time_integrator[i] =
         RANS::create_time_integrator<dim, Number>(rans_operator,
                                                   helpers_ale,
                                                   scalar_postprocessor[i],
-                                                  application->scalars[i]->get_parameters(),
+                                                  application->rans->get_parameters(),
                                                   mpi_comm,
                                                   is_test);
+
+      // the same object with its RANS type (RANS::TimeIntBDF or RANS::TimeIntBDFNewton)
+      rans_time_integrator =
+        std::dynamic_pointer_cast<RANS::TimeIntBDF<dim, Number>>(scalar_time_integrator[i]);
+      AssertThrow(rans_time_integrator != nullptr,
+                  dealii::ExcMessage("RANS: the time integrator is not a RANS::TimeIntBDF."));
     }
     else
     {
@@ -388,46 +383,41 @@ Driver<dim, Number>::setup()
         ConvDiff::create_time_integrator<dim, Number>(scalar_operator[i],
                                                       helpers_ale,
                                                       scalar_postprocessor[i],
-                                                      application->scalars[i]->get_parameters(),
+                                                      get_scalar_application(i)->get_parameters(),
                                                       mpi_comm,
                                                       is_test);
     }
 
-    if(application->scalars[i]->get_parameters().restarted_simulation == false and
-       application->scalars[i]->get_parameters().temporal_discretization ==
+    if(get_scalar_application(i)->get_parameters().restarted_simulation == false and
+       get_scalar_application(i)->get_parameters().temporal_discretization ==
          ConvDiff::TemporalDiscretization::BDF)
     {
       // See comment above for fluid field.
-      AssertThrow(application->scalars[i]->get_parameters().start_with_low_order == true,
+      AssertThrow(get_scalar_application(i)->get_parameters().start_with_low_order == true,
                   dealii::ExcMessage("start_with_low_order has to be true for this solver."));
     }
 
     scalar_time_integrator[i]->setup(
-      application->scalars[i]->get_parameters().restarted_simulation);
+      get_scalar_application(i)->get_parameters().restarted_simulation);
 
-    AssertThrow(application->scalars[i]->get_parameters().analytical_velocity_field == false,
+    AssertThrow(get_scalar_application(i)->get_parameters().analytical_velocity_field == false,
                 dealii::ExcMessage(
                   "An analytical velocity field can not be used for this coupled solver."));
   }
 
   // enrichment of RANS variables: initial psi and block inverse mass (with the initial u_tau);
   // the first update_enrichment_space() then projects with psi_old = psi (identity)
-  if(rans_enabled and scalar_operator[rans_scalar_index]->get_function_enrichment_rans())
+  if(rans_enabled and rans_operator->get_function_enrichment_rans())
   {
     // velocity of the fluid for the exact grad u_h of the wall-cell source terms
-    scalar_operator[rans_scalar_index]->get_function_enrichment_rans()->set_velocity(
+    rans_operator->get_function_enrichment_rans()->set_velocity(
       fluid_time_integrator->get_velocity_np_enriched());
 
     // k of the initial RANS solution: k criterion of the omega enrichment for the first psi
-    std::shared_ptr<RANS::TimeIntBDF<dim, Number>> time_int_rans_setup =
-      std::dynamic_pointer_cast<RANS::TimeIntBDF<dim, Number>>(
-        scalar_time_integrator[rans_scalar_index]);
-    AssertThrow(time_int_rans_setup != nullptr,
-                dealii::ExcMessage("Enrichment of RANS variables requires the BDF time integrator."));
-    time_int_rans_setup->set_enrichment_turbulent_kinetic_energy();
+    rans_time_integrator->set_enrichment_turbulent_kinetic_energy();
 
-    scalar_operator[rans_scalar_index]->get_function_enrichment_rans()->update();
-    scalar_operator[rans_scalar_index]->get_function_enrichment_rans()->precompute_inverse_mass();
+    rans_operator->get_function_enrichment_rans()->update();
+    rans_operator->get_function_enrichment_rans()->precompute_inverse_mass();
   }
 
   // Initialize member variable use_adaptive_time_stepping
@@ -452,7 +442,7 @@ Driver<dim, Number>::setup_matrix_free() const
   // of all operators
   matrix_free_data = std::make_shared<MatrixFreeData<dim, Number>>();
   matrix_free_data->append(fluid_operator);
-  for(unsigned int i = 0; i < application->scalars.size(); ++i)
+  for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
     matrix_free_data->append(scalar_operator[i]);
 
   matrix_free = std::make_shared<dealii::MatrixFree<dim, Number>>();
@@ -478,7 +468,7 @@ Driver<dim, Number>::setup_operators() const
     fluid_operator->setup(matrix_free,
                           matrix_free_data,
                           scalar_operator[0]->get_dof_name(),
-                          scalar_operator[rans_scalar_index]->get_dof_name_eddy_viscosity());
+                          rans_operator->get_dof_name_eddy_viscosity());
   }
   else if(application->fluid->get_parameters().boussinesq_term)
   {
@@ -491,7 +481,7 @@ Driver<dim, Number>::setup_operators() const
     fluid_operator->setup(matrix_free,
                           matrix_free_data,
                           "",
-                          scalar_operator[rans_scalar_index]->get_dof_name_eddy_viscosity());
+                          rans_operator->get_dof_name_eddy_viscosity());
   }
   else
   {
@@ -499,7 +489,7 @@ Driver<dim, Number>::setup_operators() const
   }
 
   // setup convection-diffusion operator
-  for(unsigned int i = 0; i < application->scalars.size(); ++i)
+  for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
   {
     scalar_operator[i]->setup(matrix_free, matrix_free_data, fluid_operator->get_dof_name_velocity());
   }
@@ -521,20 +511,20 @@ Driver<dim, Number>::initialize_coupling_vectors() const
   // energy, both live on the eddy viscosity DoFHandler of the RANS scalar)
   if(rans_enabled)
   {
-    scalar_operator[rans_scalar_index]->initialize_dof_vector_eddy_viscosity(eddy_viscosity);
-    scalar_operator[rans_scalar_index]->initialize_dof_vector_eddy_viscosity(
+    rans_operator->initialize_dof_vector_eddy_viscosity(eddy_viscosity);
+    rans_operator->initialize_dof_vector_eddy_viscosity(
       turbulent_kinetic_energy);
-    scalar_operator[rans_scalar_index]->initialize_dof_vector_eddy_viscosity(
+    rans_operator->initialize_dof_vector_eddy_viscosity(
       eddy_viscosity_wall_law);
-    scalar_operator[rans_scalar_index]->initialize_dof_vector_eddy_viscosity(
+    rans_operator->initialize_dof_vector_eddy_viscosity(
       tke_production_from_wall_law);
-    scalar_operator[rans_scalar_index]->initialize_dof_vector_eddy_viscosity(
+    rans_operator->initialize_dof_vector_eddy_viscosity(
       wall_cell_indicator);
 
     velocity_gradient_enriched.resize(dim * dim);
     for(auto & vec : velocity_gradient_enriched)
-      scalar_operator[rans_scalar_index]->initialize_dof_vector_eddy_viscosity(vec);
-    scalar_operator[rans_scalar_index]->initialize_dof_vector_eddy_viscosity(
+      rans_operator->initialize_dof_vector_eddy_viscosity(vec);
+    rans_operator->initialize_dof_vector_eddy_viscosity(
       velocity_gradient_indicator);
   }
 }
@@ -570,7 +560,7 @@ Driver<dim, Number>::mark_cells_coarsening_and_refinement() const
     append_solver(fluid_operator->compute_error_indicators(fluid_time_integrator->get_velocity_np()), amr_data.indicator_weights);
   }
 
-  for(unsigned int i = 0; i < application->scalars.size(); ++i)
+  for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
   {
     std::shared_ptr<ConvDiff::TimeIntBDF<dim, Number>> const time_integrator_scalar =
       std::dynamic_pointer_cast<ConvDiff::TimeIntBDF<dim, Number>>(scalar_time_integrator[i]);
@@ -580,7 +570,7 @@ Driver<dim, Number>::mark_cells_coarsening_and_refinement() const
 
     append_solver(
       scalar_operator[i]->compute_error_indicators(time_integrator_scalar->get_solution_np()),
-      application->scalars[i]->get_parameters().amr_data.indicator_weights);
+      get_scalar_application(i)->get_parameters().amr_data.indicator_weights);
   }
 
   // one indicator per cell (normalized, weighted, combined), marking with the fluid parameters
@@ -666,14 +656,14 @@ Driver<dim, Number>::do_adaptive_refinement() const
     check_frozen_cells_not_flagged(*grid->triangulation, frozen_cells);
 
     fluid_time_integrator->prepare_coarsening_and_refinement();
-    for(unsigned int i = 0; i < application->scalars.size(); ++i)
+    for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
       scalar_time_integrator[i]->prepare_coarsening_and_refinement();
 
     grid->triangulation->execute_coarsening_and_refinement();
 
     bool involves_h_multigrid = fluid_param.involves_h_multigrid();
-    for(unsigned int i = 0; i < application->scalars.size(); ++i)
-      involves_h_multigrid = involves_h_multigrid or application->scalars[i]->get_parameters().involves_h_multigrid();
+    for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
+      involves_h_multigrid = involves_h_multigrid or get_scalar_application(i)->get_parameters().involves_h_multigrid();
 
     if(involves_h_multigrid)
     {
@@ -690,21 +680,21 @@ Driver<dim, Number>::do_adaptive_refinement() const
     std::shared_ptr<MatrixFreeData<dim, Number> const> const     matrix_free_data_old = matrix_free_data;
 
     fluid_operator->distribute_dofs_after_coarsening_and_refinement();
-    for(unsigned int i = 0; i < application->scalars.size(); ++i)
+    for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
       scalar_operator[i]->distribute_dofs_after_coarsening_and_refinement();
 
     setup_matrix_free();
     setup_operators();
     initialize_coupling_vectors();
     if(rans_enabled)
-      scalar_operator[rans_scalar_index]->initialize_dof_vector(rans_solution_extrapolated);
+      rans_operator->initialize_dof_vector(rans_solution_extrapolated);
 
     fluid_postprocessor->setup_after_coarsening_and_refinement();
-    for(unsigned int i = 0; i < application->scalars.size(); ++i)
+    for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
       scalar_postprocessor[i]->setup_after_coarsening_and_refinement();
 
     fluid_time_integrator->interpolate_after_coarsening_and_refinement();
-    for(unsigned int i = 0; i < application->scalars.size(); ++i)
+    for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
       scalar_time_integrator[i]->interpolate_after_coarsening_and_refinement();
   }
   timer_tree.insert({"Flow + transport", "Adaptive mesh refinement", "Refine and transfer"},
@@ -721,7 +711,7 @@ Driver<dim, Number>::set_start_time() const
   if(application->fluid->get_parameters().solver_type == IncNS::SolverType::Unsteady)
     time = std::min(time, fluid_time_integrator->get_time());
 
-  for(unsigned int i = 0; i < application->scalars.size(); ++i)
+  for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
   {
     time = std::min(time, scalar_time_integrator[i]->get_time());
   }
@@ -733,7 +723,7 @@ Driver<dim, Number>::set_start_time() const
     fluid_time_integrator->reset_time(time);
 
   // scalar transport
-  for(unsigned int i = 0; i < application->scalars.size(); ++i)
+  for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
   {
     scalar_time_integrator[i]->reset_time(time);
   }
@@ -770,9 +760,9 @@ Driver<dim, Number>::synchronize_time_step_size() const
   }
 
   // scalar transport
-  for(unsigned int i = 0; i < application->scalars.size(); ++i)
+  for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
   {
-    ConvDiff::Parameters const & scalar_param_i = application->scalars[i]->get_parameters();
+    ConvDiff::Parameters const & scalar_param_i = get_scalar_application(i)->get_parameters();
 
     double time_step_size_scalar = std::numeric_limits<double>::max();
     if(scalar_time_integrator[i]->get_time() > scalar_param_i.start_time - EPSILON)
@@ -803,7 +793,7 @@ Driver<dim, Number>::synchronize_time_step_size() const
   }
 
   // scalar transport
-  for(unsigned int i = 0; i < application->scalars.size(); ++i)
+  for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
   {
     scalar_time_integrator[i]->set_current_time_step_size(time_step_size);
   }
@@ -820,14 +810,14 @@ Driver<dim, Number>::communicate_scalar_to_fluid() const
   {
     // assume that the first scalar quantity with index 0 is the active scalar coupled to
     // the incompressible Navier-Stokes equations via the Boussinesq term
-    if(application->scalars[0]->get_parameters().temporal_discretization ==
+    if(get_scalar_application(0)->get_parameters().temporal_discretization ==
        ConvDiff::TemporalDiscretization::ExplRK)
     {
       std::shared_ptr<ConvDiff::TimeIntExplRK<Number>> time_int_scalar =
         std::dynamic_pointer_cast<ConvDiff::TimeIntExplRK<Number>>(scalar_time_integrator[0]);
       time_int_scalar->extrapolate_solution(temperature);
     }
-    else if(application->scalars[0]->get_parameters().temporal_discretization ==
+    else if(get_scalar_application(0)->get_parameters().temporal_discretization ==
             ConvDiff::TemporalDiscretization::BDF)
     {
       std::shared_ptr<ConvDiff::TimeIntBDF<dim, Number>> time_int_scalar =
@@ -873,9 +863,9 @@ Driver<dim, Number>::communicate_fluid_to_all_scalars() const
     AssertThrow(false, dealii::ExcMessage("Not implemented."));
   }
 
-  for(unsigned int i = 0; i < application->scalars.size(); ++i)
+  for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
   {
-    if(application->scalars[i]->get_parameters().temporal_discretization ==
+    if(get_scalar_application(i)->get_parameters().temporal_discretization ==
        ConvDiff::TemporalDiscretization::ExplRK)
     {
       AssertThrow(not application->fluid->get_parameters().wall_enrichment_enabled, dealii::ExcMessage("Wall enrichment: use TemporalDiscretization::BDF for the scalar transport (ExplRK needs several velocity levels)."));
@@ -884,7 +874,7 @@ Driver<dim, Number>::communicate_fluid_to_all_scalars() const
         std::dynamic_pointer_cast<ConvDiff::TimeIntExplRK<Number>>(scalar_time_integrator[i]);
       time_int_scalar->set_velocities_and_times(velocities, times);
     }
-    else if(application->scalars[i]->get_parameters().temporal_discretization ==
+    else if(get_scalar_application(i)->get_parameters().temporal_discretization ==
             ConvDiff::TemporalDiscretization::BDF)
     {
       std::shared_ptr<ConvDiff::TimeIntBDF<dim, Number>> time_int_scalar =
@@ -903,26 +893,20 @@ Driver<dim, Number>::communicate_fluid_to_all_scalars() const
      application->fluid->get_parameters().wall_layer_nu_t_wall_law)
   {
     fluid_operator->compute_eddy_viscosity_wall_law(eddy_viscosity_wall_law);
-    scalar_operator[rans_scalar_index]->set_eddy_viscosity_wall_law(eddy_viscosity_wall_law);
+    rans_operator->set_eddy_viscosity_wall_law(eddy_viscosity_wall_law);
   }
 
   // enrichment of RANS variables: new psi from the new u_tau of the fluid step; stored RANS
   // solutions and explicit-term histories are re-expressed in the new space before the RANS solve
-  if(rans_enabled and scalar_operator[rans_scalar_index]->get_function_enrichment_rans())
+  if(rans_enabled and rans_operator->get_function_enrichment_rans())
   {
     auto const & function_enrichment_rans =
-      scalar_operator[rans_scalar_index]->get_function_enrichment_rans();
-
-    std::shared_ptr<RANS::TimeIntBDF<dim, Number>> time_int_rans =
-      std::dynamic_pointer_cast<RANS::TimeIntBDF<dim, Number>>(
-        scalar_time_integrator[rans_scalar_index]);
-    AssertThrow(time_int_rans != nullptr,
-                dealii::ExcMessage("Enrichment of RANS variables requires the BDF time integrator."));
+      rans_operator->get_function_enrichment_rans();
 
     // velocity of the fluid at the new time for the exact grad u_h of the wall-cell source terms
     function_enrichment_rans->set_velocity(fluid_time_integrator->get_velocity_np_enriched());
 
-    time_int_rans->update_enrichment_space([&]() {
+    rans_time_integrator->update_enrichment_space([&]() {
       function_enrichment_rans->update();
       function_enrichment_rans->precompute_inverse_mass();
     });
@@ -932,7 +916,7 @@ Driver<dim, Number>::communicate_fluid_to_all_scalars() const
   {
     fluid_operator->compute_tke_production_from_wall_law(tke_production_from_wall_law,
                                                          wall_cell_indicator);
-    scalar_operator[rans_scalar_index]->set_tke_production_from_wall_law(tke_production_from_wall_law, wall_cell_indicator);
+    rans_operator->set_tke_production_from_wall_law(tke_production_from_wall_law, wall_cell_indicator);
   }
 
   // wall model: exact velocity gradient grad(U_bar + psi U_tilde) of the enriched cells for the
@@ -943,7 +927,7 @@ Driver<dim, Number>::communicate_fluid_to_all_scalars() const
     fluid_operator->compute_velocity_gradient_rans(velocity_gradient_enriched,
                                                    velocity_gradient_indicator,
                                                    fluid_time_integrator->get_velocity_np_enriched());
-    scalar_operator[rans_scalar_index]->set_velocity_gradient_enriched(velocity_gradient_enriched,
+    rans_operator->set_velocity_gradient_enriched(velocity_gradient_enriched,
                                                                        velocity_gradient_indicator);
   }
 }
@@ -958,18 +942,14 @@ Driver<dim, Number>::communicate_eddy_viscosity_to_fluid() const
   // fluid solver. Nothing else of the turbulence model is needed by the fluid solver.
   if(rans_enabled)
   {
-    // BDF only (checked in setup())
-    std::shared_ptr<ConvDiff::TimeIntBDF<dim, Number>> time_int_scalar =
-      std::dynamic_pointer_cast<ConvDiff::TimeIntBDF<dim, Number>>(
-        scalar_time_integrator[rans_scalar_index]);
-    time_int_scalar->extrapolate_solution(rans_solution_extrapolated);
+    rans_time_integrator->extrapolate_solution(rans_solution_extrapolated);
 
     // The stored nodal eddy viscosity of the RANS scalar is only used for this coupling and
     // postprocessing. The RANS time integrator recomputes it from Q^n in its own time step.
-    scalar_operator[rans_scalar_index]->update_eddy_viscosity(rans_solution_extrapolated);
-    scalar_operator[rans_scalar_index]->get_eddy_viscosity(eddy_viscosity);
+    rans_operator->update_eddy_viscosity(rans_solution_extrapolated);
+    rans_operator->get_eddy_viscosity(eddy_viscosity);
 
-    scalar_operator[rans_scalar_index]->get_turbulent_kinetic_energy(turbulent_kinetic_energy,
+    rans_operator->get_turbulent_kinetic_energy(turbulent_kinetic_energy,
                                                                      rans_solution_extrapolated);
 
     fluid_operator->set_eddy_viscosity(eddy_viscosity);
@@ -997,7 +977,7 @@ Driver<dim, Number>::ale_update() const
 
   sub_timer.restart();
   fluid_time_integrator->ale_update();
-  for(unsigned int i = 0; i < application->scalars.size(); ++i)
+  for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
   {
     std::shared_ptr<ConvDiff::TimeIntBDF<dim, Number>> time_int_bdf =
       std::dynamic_pointer_cast<ConvDiff::TimeIntBDF<dim, Number>>(scalar_time_integrator[i]);
@@ -1029,7 +1009,7 @@ Driver<dim, Number>::solve() const
     if(application->fluid->get_parameters().solver_type == IncNS::SolverType::Unsteady)
       fluid_time_integrator->advance_one_timestep_pre_solve(true);
 
-    for(unsigned int i = 0; i < application->scalars.size(); ++i)
+    for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
       scalar_time_integrator[i]->advance_one_timestep_pre_solve(false);
 
     /*
@@ -1066,7 +1046,7 @@ Driver<dim, Number>::solve() const
     communicate_fluid_to_all_scalars();
 
     // scalar transport: advance one time step
-    for(unsigned int i = 0; i < application->scalars.size(); ++i)
+    for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
       scalar_time_integrator[i]->advance_one_timestep_solve();
 
     // start-up phase: relative change of the fluid velocity in this time step
@@ -1113,7 +1093,7 @@ Driver<dim, Number>::solve() const
     if(application->fluid->get_parameters().solver_type == IncNS::SolverType::Unsteady)
       fluid_time_integrator->advance_one_timestep_post_solve();
 
-    for(unsigned int i = 0; i < application->scalars.size(); ++i)
+    for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
       scalar_time_integrator[i]->advance_one_timestep_post_solve();
 
     // Both solvers have already calculated the new, adaptive time step size individually in
@@ -1127,7 +1107,7 @@ Driver<dim, Number>::solve() const
     else
       finished = true;
 
-    for(unsigned int i = 0; i < application->scalars.size(); ++i)
+    for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
       finished = finished and scalar_time_integrator[i]->finished();
 
     ++N_time_steps;
@@ -1165,19 +1145,19 @@ Driver<dim, Number>::print_performance_results(double const total_time) const
   }
 
   // Scalar
-  for(unsigned int i = 0; i < application->scalars.size(); ++i)
+  for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
   {
     this->pcout << std::endl << "Convection-diffusion solver for scalar " << i << ":" << std::endl;
 
     // only relevant for BDF time integrator
-    if(application->scalars[i]->get_parameters().temporal_discretization ==
+    if(get_scalar_application(i)->get_parameters().temporal_discretization ==
        ConvDiff::TemporalDiscretization::BDF)
     {
       std::shared_ptr<ConvDiff::TimeIntBDF<dim, Number>> time_integrator_bdf =
         std::dynamic_pointer_cast<ConvDiff::TimeIntBDF<dim, Number>>(scalar_time_integrator[i]);
       time_integrator_bdf->print_iterations();
     }
-    else if(application->scalars[i]->get_parameters().temporal_discretization ==
+    else if(get_scalar_application(i)->get_parameters().temporal_discretization ==
             ConvDiff::TemporalDiscretization::ExplRK)
     {
       this->pcout << "  Explicit solver (no systems of equations have to be solved)" << std::endl;
@@ -1205,7 +1185,7 @@ Driver<dim, Number>::print_performance_results(double const total_time) const
     AssertThrow(false, dealii::ExcMessage("Not implemented."));
   }
 
-  for(unsigned int i = 0; i < application->scalars.size(); ++i)
+  for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
   {
     timer_tree.insert({"Flow + transport"},
                       scalar_time_integrator[i]->get_timings(),
@@ -1221,7 +1201,7 @@ Driver<dim, Number>::print_performance_results(double const total_time) const
   // Throughput in DoFs/s per time step per core
   dealii::types::global_dof_index DoFs = this->fluid_operator->get_number_of_dofs();
 
-  for(unsigned int i = 0; i < application->scalars.size(); ++i)
+  for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
   {
     DoFs += this->scalar_operator[i]->get_number_of_dofs() *
             this->scalar_operator[i]->get_n_blocks();
@@ -1241,6 +1221,27 @@ Driver<dim, Number>::print_performance_results(double const total_time) const
   this->pcout << "_________________________________________________________________________________"
               << std::endl
               << std::endl;
+}
+
+template<int dim, typename Number>
+unsigned int
+Driver<dim, Number>::get_number_of_scalar_applications() const
+{
+  return application->scalars.size() + (application->rans ? 1 : 0);
+}
+
+template<int dim, typename Number>
+std::shared_ptr<ScalarBase<dim, Number>>
+Driver<dim, Number>::get_scalar_application(unsigned int const i) const
+{
+  AssertThrow(i < get_number_of_scalar_applications(),
+              dealii::ExcMessage("Driver: index of the scalar application out of range."));
+
+  if(i < application->scalars.size())
+    return application->scalars[i];
+
+  // the last entry: RANS transport equations
+  return application->rans;
 }
 
 template class Driver<2, float>;

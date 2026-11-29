@@ -38,27 +38,32 @@ Operator<dim, Number>::Operator(
   std::shared_ptr<Grid<dim> const>                         grid,
   std::shared_ptr<dealii::Mapping<dim> const>              mapping,
   std::shared_ptr<MultigridMappings<dim, Number>> const    multigrid_mappings,
-  std::shared_ptr<ConvDiff::BoundaryDescriptor<dim> const> boundary_descriptor,
+  std::shared_ptr<BoundaryDescriptor<dim> const> boundary_descriptor,
   std::shared_ptr<ConvDiff::FieldFunctions<dim> const>     field_functions,
-  ConvDiff::Parameters const &                             param,
+  Parameters const &                                       param,
   std::string const &                                      field,
   MPI_Comm const &                                         mpi_comm)
   : Base(grid,
          mapping,
          multigrid_mappings,
-         boundary_descriptor,
+         boundary_descriptor->get_conv_diff_boundary_descriptor(),
          field_functions,
          param,
          field,
-         mpi_comm)
+         mpi_comm),
+    rans_param(param)
 {
+  // CellDirichlet functions of each transport variable
+  cell_dirichlet_bc_block.resize(this->n_blocks);
+  for(unsigned int b = 0; b < this->n_blocks; ++b)
+    cell_dirichlet_bc_block[b] = boundary_descriptor->get_cell_dirichlet_bc_of_component(b);
   // eddy viscosity: one component, same polynomial degree as the transport variables
   fe_eddy_viscosity =
-    create_finite_element<dim>(ElementType::Hypercube, true, 1, this->param.degree);
+    create_finite_element<dim>(ElementType::Hypercube, true, 1, rans_param.degree);
   dof_handler_eddy_viscosity =
     std::make_shared<dealii::DoFHandler<dim>>(*this->grid->triangulation);
 
-  dealii::QGaussLobatto<dim> const check_quad(this->param.degree + 1);
+  dealii::QGaussLobatto<dim> const check_quad(rans_param.degree + 1);
   auto const &                     support_points = fe_eddy_viscosity->get_unit_support_points();
   AssertDimension(support_points.size(), check_quad.size());
   for(unsigned int i = 0; i < support_points.size(); ++i)
@@ -69,6 +74,13 @@ Operator<dim, Number>::Operator(
   // the constructor of ConvDiff::Operator distributed its DoFs before this object existed (a
   // virtual call there runs the ConvDiff version of the hook): distribute the eddy viscosity here
   distribute_dofs_additional();
+}
+
+template<int dim, typename Number>
+TurbulenceModelData const &
+Operator<dim, Number>::get_turbulence_model_data() const
+{
+  return rans_param.turbulence_model_data;
 }
 
 template<int dim, typename Number>
@@ -144,7 +156,7 @@ Operator<dim, Number>::insert_quadratures_additional(
   MatrixFreeData<dim, Number> & matrix_free_data) const
 {
   std::shared_ptr<dealii::Quadrature<dim>> quadrature_eddy_velocity =
-    std::make_shared<dealii::QGaussLobatto<dim>>(this->param.degree + 1);
+    std::make_shared<dealii::QGaussLobatto<dim>>(rans_param.degree + 1);
   matrix_free_data.insert_quadrature(*quadrature_eddy_velocity, get_quad_name_eddy_velocity());
 }
 
@@ -152,33 +164,32 @@ template<int dim, typename Number>
 void
 Operator<dim, Number>::setup_operators_additional()
 {
-  AssertThrow(not this->param.use_overintegration,
+  AssertThrow(not rans_param.use_overintegration,
               dealii::ExcMessage("Overintegration is not implemented in combination with the turbulence source terms."));
 
-  AssertThrow(this->param.problem_type == ConvDiff::ProblemType::Unsteady and
-                this->param.temporal_discretization == ConvDiff::TemporalDiscretization::BDF,
+  AssertThrow(rans_param.problem_type == ConvDiff::ProblemType::Unsteady and
+                rans_param.temporal_discretization == ConvDiff::TemporalDiscretization::BDF,
               dealii::ExcMessage("Turbulence model: only unsteady problems with BDF time integration are implemented (no explicit Runge-Kutta, no steady solver)."));
 
   // CellDirichlet: the penalty is part of the BDF combined operator only (stiff, lambda ~ 1/dt);
   // multigrid level operators do not get lambda
   bool has_cell_dirichlet = false;
   for(unsigned int b = 0; b < this->n_blocks; ++b)
-    has_cell_dirichlet = has_cell_dirichlet or not this->boundary_descriptor_block[b]->cell_dirichlet_bc.empty();
-
+    has_cell_dirichlet = has_cell_dirichlet or not cell_dirichlet_bc_block[b].empty();
   if(has_cell_dirichlet)
   {
-    AssertThrow(this->param.problem_type == ConvDiff::ProblemType::Unsteady and
-                  this->param.temporal_discretization == ConvDiff::TemporalDiscretization::BDF,
+    AssertThrow(rans_param.problem_type == ConvDiff::ProblemType::Unsteady and
+                  rans_param.temporal_discretization == ConvDiff::TemporalDiscretization::BDF,
                 dealii::ExcMessage("CellDirichlet boundary: only unsteady problems with BDF time integration are implemented."));
-    AssertThrow(this->param.preconditioner != ConvDiff::Preconditioner::Multigrid,
+    AssertThrow(rans_param.preconditioner != ConvDiff::Preconditioner::Multigrid,
                 dealii::ExcMessage("CellDirichlet boundary: multigrid preconditioner not implemented (use BlockJacobi)."));
   }
 
   // turbulence model (eddy viscosity)
-  turbulence_model_ptr->diffusivity = this->param.diffusivity;
+  turbulence_model_ptr->diffusivity = rans_param.diffusivity;
 
   turbulence_model_ptr->initialize(*this->matrix_free,
-                                   this->param.turbulence_model_data,
+                                   rans_param.turbulence_model_data,
                                    this->get_dof_index(),
                                    get_dof_index_eddy_viscosity(),
                                    this->get_dof_index_velocity(),
@@ -206,29 +217,29 @@ Operator<dim, Number>::setup_operators_additional()
   turbulence_source_kernel_data.dof_index                = this->get_dof_index();
   turbulence_source_kernel_data.dof_index_velocity       = this->get_dof_index_velocity();
   turbulence_source_kernel_data.dof_index_eddy_viscosity = get_dof_index_eddy_viscosity();
-  turbulence_source_kernel_data.turbulence_model_data    = this->param.turbulence_model_data;
-  turbulence_source_kernel_data.diffusivity              = this->param.diffusivity;
+  turbulence_source_kernel_data.turbulence_model_data    = rans_param.turbulence_model_data;
+  turbulence_source_kernel_data.diffusivity              = rans_param.diffusivity;
   turbulence_source_kernel_data.k_log =
-    this->param.turbulence_model_data.positivity_preserving_limiter[0] ==
+    rans_param.turbulence_model_data.positivity_preserving_limiter[0] ==
     PositivityPreservingLimiter::LogarithmicTransportVariable;
   turbulence_source_kernel_data.omega_log =
-    this->param.turbulence_model_data.positivity_preserving_limiter[1] ==
+    rans_param.turbulence_model_data.positivity_preserving_limiter[1] ==
     PositivityPreservingLimiter::LogarithmicTransportVariable;
 
   turbulence_source_kernel_data.production_implicit =
-    this->param.treatment_of_production == ConvDiff::TreatmentOfProduction::Implicit;
+    rans_param.treatment_of_production == TreatmentOfProduction::Implicit;
   turbulence_source_kernel_data.dissipation_implicit =
-    this->param.treatment_of_dissipation == ConvDiff::TreatmentOfDissipation::Implicit;
+    rans_param.treatment_of_dissipation == TreatmentOfDissipation::Implicit;
   turbulence_source_kernel_data.square_gradient_implicit =
-    this->param.treatment_of_square_gradient == ConvDiff::TreatmentOfSquareGradient::Implicit;
+    rans_param.treatment_of_square_gradient == TreatmentOfSquareGradient::Implicit;
   turbulence_source_kernel_data.cross_diffusion_implicit =
     turbulence_model_ptr->get_eddy_viscosity_evaluator().get_model().has_cross_diffusion() and
-    this->param.treatment_of_cross_diffusion == ConvDiff::TreatmentOfCrossDiffusion::Implicit;
+    rans_param.treatment_of_cross_diffusion == TreatmentOfCrossDiffusion::Implicit;
   turbulence_source_kernel_data.viscosity_implicit =
-    this->param.treatment_of_variable_viscosity == ConvDiff::TreatmentOfVariableViscosity::Implicit;
+    rans_param.treatment_of_variable_viscosity == TreatmentOfVariableViscosity::Implicit;
 
   turbulence_source_kernel_data.eddy_viscosity_factor = eddy_viscosity_factor;
-  turbulence_source_kernel_data.IP_factor             = this->param.IP_factor;
+  turbulence_source_kernel_data.IP_factor             = rans_param.IP_factor;
 
   turbulence_source_kernel_data.bc = this->boundary_descriptor_block;
 
@@ -249,21 +260,21 @@ Operator<dim, Number>::create_block_jacobi_preconditioner_additional(unsigned in
 {
   // matrix-free block Jacobi that includes the turbulence Newton_Implicit terms (no matrices)
   bool const use_turbulence_block_jacobi =
-    this->param.implement_block_diagonal_preconditioner_matrix_free and
+    rans_param.implement_block_diagonal_preconditioner_matrix_free and
     turbulence_source_operator.has_implicit_terms();
 
   if(not use_turbulence_block_jacobi)
     return nullptr;
 
   Elementwise::IterativeSolverData solver_data;
-  solver_data.solver_type = this->param.solver_block_diagonal;
-  solver_data.solver_data = this->param.solver_data_block_diagonal;
+  solver_data.solver_type = rans_param.solver_block_diagonal;
+  solver_data.solver_data = rans_param.solver_data_block_diagonal;
 
   return std::make_shared<TurbulenceBlockJacobiPreconditioner<dim, Number>>(
     *this->combined_operator[block],
     turbulence_source_operator,
     block,
-    this->param.preconditioner_block_diagonal,
+    rans_param.preconditioner_block_diagonal,
     solver_data);
 }
 
@@ -366,7 +377,7 @@ void
 Operator<dim, Number>::update_eddy_viscosity(BlockVectorType const & src,
                                              VectorType const *      velocity) const
 {
-  AssertThrow(this->param.diffusive_problem(),
+  AssertThrow(rans_param.diffusive_problem(),
               dealii::ExcMessage("Updating viscosity reasonable for diffusive problem"));
 
   if(velocity != nullptr)
@@ -454,13 +465,13 @@ Operator<dim, Number>::set_function_enrichment_rans(
   {
     // the molecular diffusion of the enriched cells is part of the turbulence terms; with an
     // explicit turbulent viscosity it would become explicit at the wall (stiff)
-    AssertThrow(this->param.treatment_of_variable_viscosity ==
-                  ConvDiff::TreatmentOfVariableViscosity::Implicit,
+    AssertThrow(rans_param.treatment_of_variable_viscosity ==
+                  TreatmentOfVariableViscosity::Implicit,
                 dealii::ExcMessage("Enrichment of RANS variables requires "
                                    "TreatmentOfVariableViscosity::Implicit."));
 
     // molecular diffusion of the enriched variables switched off on the enriched cells
-    if(this->param.diffusive_problem() and not this->combined_operator.empty())
+    if(rans_param.diffusive_problem() and not this->combined_operator.empty())
       for(unsigned int i = 0; i < this->function_enrichment_rans->n_variables(); ++i)
       {
         auto const fer = this->function_enrichment_rans;
@@ -494,7 +505,7 @@ Operator<dim, Number>::update_time_step_size(double const dt,
   // CellDirichlet: lambda = cell_dirichlet_penalty_factor / dt, the same in rhs_add_cell_dirichlet()
   // (called after this function) and in the residual / linear system of this time step
   for(unsigned int b = 0; b < this->combined_operator.size(); ++b)
-    get_combined_operator(b)->set_cell_dirichlet_penalty(this->param.cell_dirichlet_penalty_factor / dt);
+    get_combined_operator(b)->set_cell_dirichlet_penalty(rans_param.cell_dirichlet_penalty_factor / dt);
 
 }
 
@@ -509,9 +520,15 @@ Operator<dim, Number>::rhs_add_cell_dirichlet(BlockVectorType & dst) const
 
 template<int dim, typename Number>
 std::shared_ptr<ConvDiff::CombinedOperator<dim, Number>>
-Operator<dim, Number>::create_combined_operator() const
+Operator<dim, Number>::create_combined_operator(unsigned int const block) const
 {
-  return std::make_shared<CombinedOperator<dim, Number>>();
+  std::shared_ptr<CombinedOperator<dim, Number>> combined_operator_rans =
+    std::make_shared<CombinedOperator<dim, Number>>();
+
+  // CellDirichlet boundaries of this transport variable, read in initialize()
+  combined_operator_rans->set_cell_dirichlet_boundaries(cell_dirichlet_bc_block[block]);
+
+  return combined_operator_rans;
 }
 
 template<int dim, typename Number>
@@ -543,7 +560,7 @@ Operator<dim, Number>::evaluate_convective_term_additional(BlockVectorType &    
   if(not this->function_enrichment_rans)
     return;
 
-  AssertThrow(this->param.formulation_convective_term ==
+  AssertThrow(rans_param.formulation_convective_term ==
                 ConvDiff::FormulationConvectiveTerm::DivergenceFormulation,
               dealii::ExcMessage("Enrichment of RANS variables: only the DivergenceFormulation of the convective term is implemented."));
 
@@ -647,7 +664,7 @@ Operator<dim, Number>::convective_flux_enriched(scalar const & value_m,
 {
   scalar flux = 0.5 * (normal_velocity_m * value_m + normal_velocity_p * value_p);
 
-  if(this->param.numerical_flux_convective_operator ==
+  if(rans_param.numerical_flux_convective_operator ==
      ConvDiff::NumericalFluxConvectiveOperator::LaxFriedrichsFlux)
     flux += 0.5 * std::max(std::abs(normal_velocity_m), std::abs(normal_velocity_p)) *
             (value_m - value_p);
@@ -966,7 +983,7 @@ Operator<dim, Number>::apply_add_enriched_mass_correction(BlockVectorType &     
                                                           BlockVectorType const & src) const
 {
   if(not this->function_enrichment_rans or
-     this->param.problem_type != ConvDiff::ProblemType::Unsteady)
+     rans_param.problem_type != ConvDiff::ProblemType::Unsteady)
     return;
 
   // mass with the block mass on the enriched cells (apply_mass_operator)
@@ -1098,7 +1115,7 @@ Operator<dim, Number>::set_enrichment_turbulent_kinetic_energy(
   if(not this->function_enrichment_rans)
     return;
 
-  bool const k_logarithmic = this->param.turbulence_model_data.positivity_preserving_limiter[0] ==
+  bool const k_logarithmic = rans_param.turbulence_model_data.positivity_preserving_limiter[0] ==
                              PositivityPreservingLimiter::LogarithmicTransportVariable;
   this->function_enrichment_rans->set_turbulent_kinetic_energy(solution.block(0), k_logarithmic);
 }

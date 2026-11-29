@@ -36,7 +36,6 @@
 #include <exadg/solvers_and_preconditioners/multigrid/multigrid_parameters.h>
 #include <exadg/solvers_and_preconditioners/preconditioners/enum_types.h>
 #include <exadg/solvers_and_preconditioners/solvers/enum_types.h>
-#include <exadg/solvers_and_preconditioners/newton/newton_solver_data.h>
 #include <exadg/solvers_and_preconditioners/solvers/solver_data.h>
 #include <exadg/time_integration/enum_types.h>
 #include <exadg/time_integration/restart_data.h>
@@ -53,8 +52,11 @@ public:
   // standard constructor that initializes parameters with default values
   Parameters();
 
+  virtual ~Parameters()
+  {}
+
   // check correctness of parameters
-  void
+  virtual void
   check() const;
 
   bool
@@ -76,8 +78,20 @@ public:
   get_type_velocity_field() const;
 
   // print functions
-  void
+  virtual void
   print(dealii::ConditionalOStream const & pcout, std::string const & name) const;
+
+protected:
+  /*
+   * Hooks of a derived parameter class (e.g. RANS::Parameters), empty here:
+   * print_parameters_after_spatial_discretization(): after the spatial discretization
+   * print_parameters_nonlinear_solver(): in the solver section, after the preconditioner update
+   */
+  virtual void
+  print_parameters_after_spatial_discretization(dealii::ConditionalOStream const & pcout) const;
+
+  virtual void
+  print_parameters_nonlinear_solver(dealii::ConditionalOStream const & pcout) const;
 
 private:
   void
@@ -311,30 +325,6 @@ public:
   // is set to true.
   unsigned int update_preconditioner_every_time_steps;
 
-  // description: see enum declaration
-  NonlinearSolver nonlinear_solver;
-
-  // Newton solver: max_iter, abs_tol and rel_tol of the residual norm
-  Newton::SolverData newton_solver_data;
-
-  // Newton solver (Bassi et al. 2014, Eq. 43): the preconditioner is updated if
-  // ||dQ^{j+1}|| / ||dQ^j|| >= preconditioner_update_tolerance (slow convergence) or if
-  // preconditioner_update_max_time_steps time steps have passed since the last update.
-  // Only relevant if update_preconditioner is true.
-  double       preconditioner_update_tolerance;
-  unsigned int preconditioner_update_max_time_steps;
-
-  // Newton solver: halve the increment until the residual norm decreases (line search)
-  bool newton_damping;
-
-  // debug build only: Newton diagnostics in the log (residual parts, |r| / |Q| per iteration,
-  // Jacobian check, growth ratios, wall layer of the enriched variables). Off: no extra cost.
-  bool newton_diagnostics;
-
-  // debug build, with newton_diagnostics: x stations of the term balance in the enriched wall cells
-  // (every 10th time step); empty: no term balance
-  std::vector<double> newton_diagnostics_x_stations;
-
   // Implement block diagonal (block Jacobi) preconditioner in a matrix-free way
   // by solving the block Jacobi problems elementwise using iterative solvers and
   // matrix-free operator evaluation
@@ -392,23 +382,6 @@ public:
 
   // use 3/2 overintegration rule for convective term
   bool use_overintegration;
-
-  // CellDirichlet boundary condition: penalty lambda = cell_dirichlet_penalty_factor / dt
-  // (BDF time step). Large values impose u = g (L2 projection) in the marked cells.
-  double cell_dirichlet_penalty_factor;
-
-  /**************************************************************************************/
-  /*                                                                                    */
-  /*                            Turbulence - eddy viscosity models                      */
-  /*                                                                                    */
-  /**************************************************************************************/
-
-  TreatmentOfVariableViscosity treatment_of_variable_viscosity;
-  TreatmentOfProduction        treatment_of_production;
-  TreatmentOfDissipation       treatment_of_dissipation;
-  TreatmentOfCrossDiffusion    treatment_of_cross_diffusion;
-  TreatmentOfSquareGradient    treatment_of_square_gradient;
-  TurbulenceModelData          turbulence_model_data;
 
   /**************************************************************************************/
   /*                                                                                    */

@@ -136,6 +136,7 @@ SET(TARGET_SRC
      include/exadg/rans_transport_equations/time_integration/time_int_bdf_newton.cpp
      include/exadg/rans_transport_equations/postprocessor/line_plot_calculation.cpp
      include/exadg/rans_transport_equations/postprocessor/postprocessor.cpp
+     include/exadg/rans_transport_equations/user_interface/parameters.cpp
      # incompressible Navier-Stokes equations
      include/exadg/incompressible_navier_stokes/user_interface/parameters.cpp
      include/exadg/incompressible_navier_stokes/spatial_discretization/operators/convective_operator.cpp

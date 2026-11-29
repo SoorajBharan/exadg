@@ -41,6 +41,8 @@
 #include <exadg/convection_diffusion/user_interface/field_functions.h>
 #include <exadg/convection_diffusion/user_interface/parameters.h>
 #include <exadg/rans_transport_equations/postprocessor/postprocessor.h>
+#include <exadg/rans_transport_equations/user_interface/parameters.h>
+#include <exadg/rans_transport_equations/user_interface/boundary_descriptor.h>
 
 #include <exadg/operators/resolution_parameters.h>
 #include <exadg/postprocessor/output_parameters.h>
@@ -233,18 +235,22 @@ public:
   {
     parse_parameters(subsection_names);
 
+    // ScalarBase: param, RANSBase: its RANS::Parameters (check() and print() are virtual)
+    ConvDiff::Parameters & parameters = get_writable_parameters();
+
     // set degree of shape functions (note that the refinement level is identical to fluid domain)
-    param.degree = degree;
+    parameters.degree = degree;
 
     set_parameters();
-    param.check();
+    parameters.check();
 
-    param.print(this->pcout, "List of parameters for quantity " + subsection_names.back() + ":");
+    parameters.print(this->pcout,
+                     "List of parameters for quantity " + subsection_names.back() + ":");
 
     // boundary conditions
-    boundary_descriptor = std::make_shared<ConvDiff::BoundaryDescriptor<dim>>();
+    create_boundary_descriptor();
     set_boundary_descriptor();
-    verify_boundary_conditions(*boundary_descriptor, grid);
+    verify_boundary_descriptor(grid);
 
     // field functions
     field_functions = std::make_shared<ConvDiff::FieldFunctions<dim>>();
@@ -254,13 +260,13 @@ public:
   virtual std::shared_ptr<ConvDiff::PostProcessorBase<dim, Number>>
   create_postprocessor() = 0;
 
-  ConvDiff::Parameters const &
+  virtual ConvDiff::Parameters const &
   get_parameters() const
   {
     return param;
   }
 
-  std::shared_ptr<ConvDiff::BoundaryDescriptor<dim> const>
+  virtual std::shared_ptr<ConvDiff::BoundaryDescriptor<dim> const>
   get_boundary_descriptor() const
   {
     return boundary_descriptor;
@@ -279,6 +285,25 @@ protected:
     dealii::ParameterHandler prm;
     this->add_parameters(prm, subsection_names);
     prm.parse_input(parameter_file, "", true, true);
+  }
+
+  // the parameters that setup() fills (RANSBase: its RANS::Parameters)
+  virtual ConvDiff::Parameters &
+  get_writable_parameters()
+  {
+    return param;
+  }
+
+  virtual void
+  create_boundary_descriptor()
+  {
+    boundary_descriptor = std::make_shared<ConvDiff::BoundaryDescriptor<dim>>();
+  }
+
+  virtual void
+  verify_boundary_descriptor(Grid<dim> const & grid)
+  {
+    verify_boundary_conditions(*boundary_descriptor, grid);
   }
 
   MPI_Comm const mpi_comm;
@@ -306,6 +331,71 @@ private:
   unsigned int degree;
 };
 
+/*
+ * RANS transport equations (turbulence model, e.g. k and omega) of the coupled problem: one
+ * operator with one block per RANS variable, like a scalar, but a separate object of the
+ * application (ApplicationBase::rans) with the input subsection "RANS" and the RANS parameters.
+ */
+template<int dim, typename Number>
+class RANSBase : public ScalarBase<dim, Number>
+{
+public:
+  RANSBase(std::string parameter_file, MPI_Comm const & comm)
+    : ScalarBase<dim, Number>(parameter_file, comm)
+  {
+  }
+
+  RANS::Parameters const &
+  get_parameters() const override
+  {
+    return param;
+  }
+
+
+  // RANS boundary conditions (with CellDirichlet)
+  std::shared_ptr<RANS::BoundaryDescriptor<dim> const>
+  get_rans_boundary_descriptor() const
+  {
+    return boundary_descriptor;
+  }
+
+  // ConvDiff part: CellDirichlet as Neumann with h = 0
+  std::shared_ptr<ConvDiff::BoundaryDescriptor<dim> const>
+  get_boundary_descriptor() const override
+  {
+    return conv_diff_boundary_descriptor;
+  }
+
+protected:
+  ConvDiff::Parameters &
+  get_writable_parameters() override
+  {
+    return param;
+  }
+
+  void
+  create_boundary_descriptor() override
+  {
+    boundary_descriptor = std::make_shared<RANS::BoundaryDescriptor<dim>>();
+  }
+
+  void
+  verify_boundary_descriptor(Grid<dim> const & grid) override
+  {
+    conv_diff_boundary_descriptor = boundary_descriptor->get_conv_diff_boundary_descriptor();
+    verify_boundary_conditions(*conv_diff_boundary_descriptor, grid);
+  }
+
+  // RANS parameters and boundary conditions; the same names as in ScalarBase (hidden here, not
+  // used for RANS), so that the applications set this->param.turbulence_model_data and
+  // this->boundary_descriptor->cell_dirichlet_bc etc. unchanged
+  RANS::Parameters                               param;
+  std::shared_ptr<RANS::BoundaryDescriptor<dim>> boundary_descriptor;
+
+  // ConvDiff part of the boundary conditions (after set_boundary_descriptor())
+  std::shared_ptr<ConvDiff::BoundaryDescriptor<dim>> conv_diff_boundary_descriptor;
+};
+
 template<int dim, typename Number>
 class ApplicationBase
 {
@@ -325,6 +415,8 @@ public:
 
       scalars[i]->add_parameters(prm, {"Scalar" + std::to_string(i)});
     }
+    if(rans)
+      rans->add_parameters(prm, {"RANS"});
   }
 
   ApplicationBase(std::string parameter_file, MPI_Comm const & comm)
@@ -369,10 +461,31 @@ public:
         dealii::ExcMessage(
           "The option adaptive_time_stepping has to be consistent for fluid and scalar transport solvers."));
     }
+    // RANS transport equations: after the scalars (the scalars, e.g. the temperature, are solved
+    // first in every time step)
+    if(rans)
+    {
+      rans->setup({"RANS"}, *grid);
+
+      AssertThrow(rans->get_parameters().turbulence_model_data.is_active,
+                  dealii::ExcMessage("RANS: the turbulence model is not active."));
+
+      AssertThrow(rans->get_parameters().ale_formulation == fluid->get_parameters().ale_formulation,
+                  dealii::ExcMessage(
+                    "Parameter ale_formulation is different for fluid field and RANS field"));
+
+      AssertThrow(
+        rans->get_parameters().adaptive_time_stepping ==
+          fluid->get_parameters().adaptive_time_stepping,
+        dealii::ExcMessage(
+          "The option adaptive_time_stepping has to be consistent for fluid and RANS solvers."));
+    }
   }
 
   std::shared_ptr<FluidBase<dim, Number>>               fluid;
   std::vector<std::shared_ptr<ScalarBase<dim, Number>>> scalars;
+
+  std::shared_ptr<RANSBase<dim, Number>> rans;
 
 protected:
   MPI_Comm const mpi_comm;

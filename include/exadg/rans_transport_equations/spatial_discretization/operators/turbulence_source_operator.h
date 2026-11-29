@@ -49,7 +49,6 @@ namespace ExaDG
 {
 namespace RANS
 {
-using ConvDiff::BoundaryDescriptor;
 using ConvDiff::BoundaryType;
 namespace Operators
 {
@@ -107,7 +106,7 @@ struct TurbulenceSourceKernelData
   bool omega_log;
 
   // boundary conditions of all transport variables (one per block), used by the turbulent diffusion
-  std::vector<std::shared_ptr<BoundaryDescriptor<dim> const>> bc;
+  std::vector<std::shared_ptr<ConvDiff::BoundaryDescriptor<dim> const>> bc;
 
   TurbulenceModelData turbulence_model_data;
 };
@@ -1482,7 +1481,7 @@ private:
   }
 
   // face_dirichlet[i]: true if the boundary condition of variable i on boundary_id is Dirichlet,
-  // false if it is (zero flux) Neumann or CellDirichlet (value imposed in the cell, face is zero flux)
+ // false if it is (zero flux) Neumann (CellDirichlet boundaries are Neumann here: zero flux face)
   void
   set_face_dirichlet(dealii::types::boundary_id const boundary_id) const
   {
@@ -1491,10 +1490,9 @@ private:
       BoundaryType const boundary_type = data.bc[i]->get_boundary_type(boundary_id);
 
       AssertThrow(boundary_type == BoundaryType::Dirichlet or
-                  boundary_type == BoundaryType::Neumann or
-                  boundary_type == BoundaryType::CellDirichlet,
+                    boundary_type == BoundaryType::Neumann,
                   dealii::ExcMessage(
-                  "Turbulent diffusion: only Dirichlet, (zero flux) Neumann and CellDirichlet boundaries are implemented."));
+                    "Turbulent diffusion: only Dirichlet and (zero flux) Neumann boundaries are implemented."));
 
       face_dirichlet[i] = (boundary_type == BoundaryType::Dirichlet);
       face_dirichlet_mask[i] = dealii::make_vectorized_array<Number>(face_dirichlet[i] ? 1.0 : 0.0);

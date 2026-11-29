@@ -83,12 +83,6 @@ Parameters::Parameters()
     preconditioner(Preconditioner::Undefined),
     update_preconditioner(false),
     update_preconditioner_every_time_steps(1),
-    nonlinear_solver(NonlinearSolver::LinearlyImplicit),
-    newton_solver_data(Newton::SolverData(100, 1.e-12, 1.e-4)),
-    preconditioner_update_tolerance(0.2),
-    preconditioner_update_max_time_steps(10),
-    newton_damping(false),
-    newton_diagnostics(true),
     implement_block_diagonal_preconditioner_matrix_free(false),
     solver_block_diagonal(Elementwise::Solver::Undefined),
     preconditioner_block_diagonal(Elementwise::Preconditioner::InverseMassMatrix),
@@ -102,12 +96,6 @@ Parameters::Parameters()
     use_combined_operator(true),
     store_analytical_velocity_in_dof_vector(false),
     use_overintegration(false),
-    cell_dirichlet_penalty_factor(1.0e6),
-    treatment_of_variable_viscosity(TreatmentOfVariableViscosity::Undefined),
-    treatment_of_production(TreatmentOfProduction::Undefined),
-    treatment_of_dissipation(TreatmentOfDissipation::Undefined),
-  treatment_of_cross_diffusion(TreatmentOfCrossDiffusion::Undefined),
-    treatment_of_square_gradient(TreatmentOfSquareGradient::Undefined),
     modal_filter_is_active(false),
     gradient_threshold(0.0),
     cut_off_degree(0)
@@ -123,10 +111,6 @@ Parameters::check() const
 
   AssertThrow(number_of_transport_variables >= 1,
               dealii::ExcMessage("number_of_transport_variables must be at least 1."));   
-
-  if(turbulence_model_data.is_active)
-    AssertThrow(number_of_transport_variables == 2,
-                dealii::ExcMessage("The turbulence models are two-equation models: set number_of_transport_variables = 2."));
 
   AssertThrow(equation_type != EquationType::Undefined,
               dealii::ExcMessage("parameter must be defined"));
@@ -375,43 +359,6 @@ Parameters::check() const
       dealii::ExcMessage(
         "Invalid parameter. A solver type needs to be specified for elementwise matrix-free iterative solver."));
   }
-  
-  // TURBULENCE
-  if(turbulence_model_data.is_active)
-  {
-    AssertThrow(treatment_of_variable_viscosity != TreatmentOfVariableViscosity::Undefined,
-                dealii::ExcMessage("Parameter must be defined."));
-    AssertThrow(treatment_of_production != TreatmentOfProduction::Undefined,
-                dealii::ExcMessage("Parameter treatment_of_production must be defined."));
-    AssertThrow(treatment_of_dissipation != TreatmentOfDissipation::Undefined,
-                dealii::ExcMessage("Parameter treatment_of_dissipation must be defined."));
-    AssertThrow(treatment_of_cross_diffusion != TreatmentOfCrossDiffusion::Undefined,
-                dealii::ExcMessage("Parameter treatment_of_cross_diffusion must be defined."));
-    AssertThrow(treatment_of_square_gradient != TreatmentOfSquareGradient::Undefined,
-                dealii::ExcMessage("Parameter treatment_of_square_gradient must be defined."));
-    AssertThrow(turbulence_model_data.positivity_preserving_limiter.size() ==
-                  number_of_transport_variables,
-                dealii::ExcMessage("Turbulence model: specify one positivity_preserving_limiter "
-                                   "per transport variable."));
-    AssertThrow(turbulence_model_data.turbulence_data_base != nullptr,
-                dealii::ExcMessage("Turbulence model: call "
-                                   "initialize_and_set_turbulence_coefficients()."));
-  }
-
-  // NONLINEAR SOLVER
-  AssertThrow(nonlinear_solver != NonlinearSolver::Undefined,
-              dealii::ExcMessage("Parameter must be defined."));
-
-  if(nonlinear_solver == NonlinearSolver::Newton)
-  {
-    AssertThrow(problem_type == ProblemType::Unsteady and
-                  temporal_discretization == TemporalDiscretization::BDF,
-                dealii::ExcMessage("The Newton solver is only implemented for BDF time stepping."));
-  }
-
-  // NUMERICAL PARAMETERS
-  AssertThrow(cell_dirichlet_penalty_factor > 0.0,
-              dealii::ExcMessage("cell_dirichlet_penalty_factor must be positive."));
 }
 
 bool
@@ -490,16 +437,7 @@ Parameters::print(dealii::ConditionalOStream const & pcout, std::string const & 
   // SPATIAL DISCRETIZATION
   print_parameters_spatial_discretization(pcout);
    
-  // TURBULENCE
-  if(turbulence_model_data.is_active)
-  {
-    turbulence_model_data.print(pcout);
-    print_parameter(pcout, "Treatment of variable viscosity", treatment_of_variable_viscosity);
-    print_parameter(pcout, "Treatment of production term", treatment_of_production);
-    print_parameter(pcout, "Treatment of dissipation term", treatment_of_dissipation);
-    print_parameter(pcout, "Treatment of cross-diffusion term", treatment_of_cross_diffusion);
-    print_parameter(pcout, "Treatment of square gradient term", treatment_of_square_gradient);
-  }
+  print_parameters_after_spatial_discretization(pcout);
 
   // SOLVER
   // If a linear system of equations has to be solved:
@@ -635,8 +573,21 @@ Parameters::print_parameters_spatial_discretization(dealii::ConditionalOStream c
   {
     print_parameter(pcout, "IP factor viscous term", IP_factor);
   }
+}
 
-  print_parameter(pcout, "Cell Dirichlet penalty factor", cell_dirichlet_penalty_factor);
+void
+Parameters::print_parameters_after_spatial_discretization(
+  dealii::ConditionalOStream const & pcout) const
+{
+  // nothing to print in ConvDiff
+  (void)pcout;
+}
+
+void
+Parameters::print_parameters_nonlinear_solver(dealii::ConditionalOStream const & pcout) const
+{
+  // nothing to print in ConvDiff
+  (void)pcout;
 }
 
 void
@@ -658,18 +609,7 @@ Parameters::print_parameters_solver(dealii::ConditionalOStream const & pcout) co
       print_parameter(pcout, "Update every time steps", update_preconditioner_every_time_steps);
   }
 
-  print_parameter(pcout, "Nonlinear solver", nonlinear_solver);
-
-  if(nonlinear_solver == NonlinearSolver::Newton)
-  {
-    newton_solver_data.print(pcout);
-    print_parameter(pcout, "Preconditioner update tolerance", preconditioner_update_tolerance);
-    print_parameter(pcout,
-                    "Preconditioner update max time steps",
-                    preconditioner_update_max_time_steps);
-    print_parameter(pcout, "Newton damping", newton_damping);
-    print_parameter(pcout, "Newton diagnostics (debug)", newton_diagnostics);
-  }
+  print_parameters_nonlinear_solver(pcout);
 
   print_parameter(pcout,
                   "Block Jacobi matrix-free",

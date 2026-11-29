@@ -24,8 +24,12 @@
 
 // ExaDG
 #include <exadg/convection_diffusion/spatial_discretization/operator.h>
+#include <exadg/rans_transport_equations/spatial_discretization/operators/turbulence_source_operator.h>
+#include <exadg/rans_transport_equations/spatial_discretization/turbulence_model.h>
 #include <exadg/operators/wall_modelling/function_enrichment_rans.h>
 #include <exadg/rans_transport_equations/spatial_discretization/operators/combined_operator.h>
+#include <exadg/rans_transport_equations/user_interface/parameters.h>
+#include <exadg/rans_transport_equations/user_interface/boundary_descriptor.h>
 
 namespace ExaDG
 {
@@ -58,27 +62,30 @@ public:
   Operator(std::shared_ptr<Grid<dim> const>                      grid,
            std::shared_ptr<dealii::Mapping<dim> const>           mapping,
            std::shared_ptr<MultigridMappings<dim, Number>> const multigrid_mappings,
-           std::shared_ptr<ConvDiff::BoundaryDescriptor<dim> const> boundary_descriptor,
+           std::shared_ptr<BoundaryDescriptor<dim> const> boundary_descriptor,
            std::shared_ptr<ConvDiff::FieldFunctions<dim> const>  field_functions,
-           ConvDiff::Parameters const &                          param,
+           Parameters const &                          param,
            std::string const &                                   field,
            MPI_Comm const &                                      mpi_comm);
+
+  TurbulenceModelData const &
+  get_turbulence_model_data() const;
 
   /*
    * Eddy viscosity: DG field of one component with the degree of the transport variables, nodal
    * values at the Gauss-Lobatto points (DoFHandler "eddy_viscosity" of the MatrixFree object).
    */
   void
-  initialize_dof_vector_eddy_viscosity(VectorType & eddy_viscosity) const override;
+  initialize_dof_vector_eddy_viscosity(VectorType & eddy_viscosity) const;
 
   dealii::DoFHandler<dim> const &
-  get_dof_handler_eddy_viscosity() const override;
+  get_dof_handler_eddy_viscosity() const;
 
   std::string
-  get_dof_name_eddy_viscosity() const override;
+  get_dof_name_eddy_viscosity() const;
 
   unsigned int
-  get_dof_index_eddy_viscosity() const override;
+  get_dof_index_eddy_viscosity() const;
 
   /*
    * Turbulence terms of the linear system of the BDF time step for Q^{n+1} (linearly implicit,
@@ -164,33 +171,33 @@ public:
 
   void
   update_eddy_viscosity(BlockVectorType const & src,
-                        VectorType const *      velocity = nullptr) const override;
+                        VectorType const *      velocity = nullptr) const;
 
   void
-  get_eddy_viscosity(VectorType & dst) const override;
+  get_eddy_viscosity(VectorType & dst) const;
 
   void
-  get_turbulent_kinetic_energy(VectorType & dst, BlockVectorType const & solution) const override;
+  get_turbulent_kinetic_energy(VectorType & dst, BlockVectorType const & solution) const;
 
   // wall model: data of the fluid wall enrichment for the turbulence source terms
   void
-  set_eddy_viscosity_wall_law(VectorType const & eddy_viscosity_wall_law) const override;
+  set_eddy_viscosity_wall_law(VectorType const & eddy_viscosity_wall_law) const;
 
   void
   set_tke_production_from_wall_law(VectorType const & tke_production_from_wall_law,
-                                   VectorType const & wall_cell_indicator) const override;
+                                   VectorType const & wall_cell_indicator) const;
 
   void
   set_velocity_gradient_enriched(std::vector<VectorType> const & velocity_gradient,
-                                 VectorType const &              indicator) const override;
+                                 VectorType const &              indicator) const;
 
   void
   set_function_enrichment_rans(
-    std::shared_ptr<FunctionEnrichmentRANS<dim, Number>> function_enrichment_rans_in) override;
+    std::shared_ptr<FunctionEnrichmentRANS<dim, Number>> function_enrichment_rans_in);
 
   // nullptr: no enrichment of RANS variables
   std::shared_ptr<FunctionEnrichmentRANS<dim, Number>>
-  get_function_enrichment_rans() const override;
+  get_function_enrichment_rans() const;
 
   void
   update_time_step_size(double const dt,
@@ -224,10 +231,10 @@ public:
 protected:
   // Gauss-Lobatto quadrature of the eddy viscosity (nodal collocation)
   std::string
-  get_quad_name_eddy_velocity() const override;
+  get_quad_name_eddy_velocity() const;
 
   unsigned int
-  get_quad_index_eddy_velocity() const override;
+  get_quad_index_eddy_velocity() const;
 
   // hooks of ConvDiff::Operator: eddy viscosity DoFHandler, mapping flags of the turbulence source
   // terms, Gauss-Lobatto quadrature
@@ -255,7 +262,7 @@ protected:
   set_velocity_additional(VectorType const & velocity) override;
 
   std::shared_ptr<ConvDiff::CombinedOperator<dim, Number>>
-  create_combined_operator() const override;
+  create_combined_operator(unsigned int const block) const override;
 
   void
   evaluate_convective_term_additional(BlockVectorType &       dst,
@@ -337,6 +344,13 @@ private:
   mutable std::vector<VectorType> enrichment_nodal;
 
   std::shared_ptr<FunctionEnrichmentRANS<dim, Number>> function_enrichment_rans;
+
+  Parameters const & rans_param;
+
+  // CellDirichlet functions of each transport variable (block); the ConvDiff part sees these
+  // boundaries as Neumann with h = 0
+  std::vector<std::map<dealii::types::boundary_id, std::shared_ptr<dealii::Function<dim>>>>
+    cell_dirichlet_bc_block;
 };
 
 } // namespace RANS

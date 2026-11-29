@@ -47,6 +47,7 @@
 #include <exadg/incompressible_navier_stokes/time_integration/time_int_bdf_dual_splitting.h>
 #include <exadg/incompressible_navier_stokes/time_integration/time_int_bdf_pressure_correction.h>
 #include <exadg/rans_transport_equations/spatial_discretization/operator.h>
+#include <exadg/rans_transport_equations/time_integration/time_int_bdf.h>
 
 namespace ExaDG
 {
@@ -109,6 +110,17 @@ private:
 
   void
   synchronize_time_step_size() const;
+
+  /*
+   * Transport fields of the coupled problem in the order of the internal scalar lists
+   * (scalar_operator, scalar_time_integrator, ...): the scalars of the application, followed by the
+   * RANS transport equations (application->rans) as the last entry if it exists.
+   */
+  unsigned int
+  get_number_of_scalar_applications() const;
+
+  std::shared_ptr<ScalarBase<dim, Number>>
+  get_scalar_application(unsigned int const i) const;
 
   // MPI communicator
   MPI_Comm const mpi_comm;
@@ -175,9 +187,12 @@ private:
 
   mutable unsigned int N_time_steps;
 
-  // RANS: index of the scalar that solves the turbulence model (all blocks, e.g. k and omega)
+  // RANS: application->rans exists; its index in the internal scalar lists (the last one)
   bool         rans_enabled;
   unsigned int rans_scalar_index;
+
+  std::shared_ptr<RANS::Operator<dim, Number>> rans_operator;
+  std::shared_ptr<RANS::TimeIntBDF<dim, Number>> rans_time_integrator;
 
   // RANS solution extrapolated to t_{n+1}, and the two fields sent to the fluid
   mutable BlockVectorType rans_solution_extrapolated;

@@ -25,7 +25,6 @@
 
 // ExaDG
 #include <exadg/convection_diffusion/preconditioners/multigrid_preconditioner.h>
-#include <exadg/rans_transport_equations/preconditioners/turbulence_block_jacobi_preconditioner.h>
 #include <exadg/convection_diffusion/spatial_discretization/operator.h>
 #include <exadg/convection_diffusion/spatial_discretization/project_velocity.h>
 #include <exadg/functions_and_boundary_conditions/evaluate_functions.h>
@@ -398,7 +397,7 @@ Operator<dim, Number>::setup_operators()
         get_quad_index_overintegration() :
         get_quad_index();
 
-      combined_operator[b] = create_combined_operator();
+      combined_operator[b] = create_combined_operator(b);
       combined_operator[b]->initialize(*matrix_free,
                                       affine_constraints,
                                       combined_operator_data,
@@ -696,15 +695,6 @@ Operator<dim, Number>::initialize_dof_vector(BlockVectorType & src) const
 
 template<int dim, typename Number>
 void
-Operator<dim, Number>::initialize_dof_vector_eddy_viscosity(VectorType & eddy_viscosity) const
-{
-  (void)eddy_viscosity;
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R6/R8
-  AssertThrow(false, dealii::ExcMessage("initialize_dof_vector_eddy_viscosity(): only in RANS::Operator."));
-}
-
-template<int dim, typename Number>
-void
 Operator<dim, Number>::initialize_dof_vector_velocity(VectorType & velocity) const
 {
   matrix_free->initialize_dof_vector(velocity, get_dof_index_velocity());
@@ -921,8 +911,9 @@ Operator<dim, Number>::set_velocity_additional(VectorType const & velocity)
 
 template<int dim, typename Number>
 std::shared_ptr<CombinedOperator<dim, Number>>
-Operator<dim, Number>::create_combined_operator() const
+Operator<dim, Number>::create_combined_operator(unsigned int const block) const
 {
+  (void)block;
   return std::make_shared<CombinedOperator<dim, Number>>();
 }
 
@@ -1142,13 +1133,6 @@ Operator<dim, Number>::get_n_blocks() const
 }
 
 template<int dim, typename Number>
-TurbulenceModelData const &
-Operator<dim, Number>::get_turbulence_model_data() const
-{
-  return param.turbulence_model_data;
-}
-
-template<int dim, typename Number>
 void
 Operator<dim, Number>::vmult(BlockVectorType & dst, BlockVectorType const & src) const
 {
@@ -1272,15 +1256,6 @@ Operator<dim, Number>::get_dof_handler() const
 
 template<int dim, typename Number>
 dealii::DoFHandler<dim> const &
-Operator<dim, Number>::get_dof_handler_eddy_viscosity() const
-{
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R6/R8
-  AssertThrow(false, dealii::ExcMessage("get_dof_handler_eddy_viscosity(): only in RANS::Operator."));
-  return dof_handler;
-}
-
-template<int dim, typename Number>
-dealii::DoFHandler<dim> const &
 Operator<dim, Number>::get_dof_handler_velocity() const
 {
   return matrix_free_data->get_dof_handler(get_dof_name_velocity());
@@ -1319,15 +1294,6 @@ std::string
 Operator<dim, Number>::get_quad_name_overintegration() const
 {
   return field + quad_index_overintegration;
-}
-
-template<int dim, typename Number>
-std::string
-Operator<dim, Number>::get_quad_name_eddy_velocity() const
-{
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R4/R5
-  AssertThrow(false, dealii::ExcMessage("get_quad_name_eddy_velocity(): only in RANS::Operator."));
-  return "";
 }
 
 template<int dim, typename Number>
@@ -1383,15 +1349,6 @@ Operator<dim, Number>::get_quad_index_overintegration() const
 }
 
 template<int dim, typename Number>
-unsigned int
-Operator<dim, Number>::get_quad_index_eddy_velocity() const
-{
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R4/R5
-  AssertThrow(false, dealii::ExcMessage("get_quad_index_eddy_velocity(): only in RANS::Operator."));
-  return 0;
-}
-
-template<int dim, typename Number>
 std::shared_ptr<dealii::Mapping<dim> const>
 Operator<dim, Number>::get_mapping() const
 {
@@ -1411,106 +1368,6 @@ Operator<dim, Number>::get_solution_for_output(BlockVectorType &       dst,
                                                BlockVectorType const & src) const
 {
   dst = src;
-}
-
-template<int dim, typename Number>
-void
-Operator<dim, Number>::update_eddy_viscosity(BlockVectorType const & src,
-                                             VectorType const * velocity) const
-{
-  (void)src;
-  (void)velocity;
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5
-  AssertThrow(false, dealii::ExcMessage("update_eddy_viscosity(): only in RANS::Operator."));
-}
-
-template<int dim, typename Number>
-void
-Operator<dim, Number>::get_eddy_viscosity(VectorType & dst) const
-{
-  (void)dst;
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R6/R8
-  AssertThrow(false, dealii::ExcMessage("get_eddy_viscosity(): only in RANS::Operator."));
-}
-
-template<int dim, typename Number>
-void
-Operator<dim, Number>::set_function_enrichment_rans(
-  std::shared_ptr<FunctionEnrichmentRANS<dim, Number>> function_enrichment_rans_in)
-{
-  (void)function_enrichment_rans_in;
-
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5/R8
-  AssertThrow(false, dealii::ExcMessage("set_function_enrichment_rans(): only in RANS::Operator."));
-}
-
-template<int dim, typename Number>
-std::shared_ptr<FunctionEnrichmentRANS<dim, Number>>
-Operator<dim, Number>::get_function_enrichment_rans() const
-{
-  // no enrichment in ConvDiff (RANS::Operator)
-  return nullptr;
-}
-
-template<int dim, typename Number>
-void
-Operator<dim, Number>::set_eddy_viscosity_wall_law(VectorType const & eddy_viscosity_wall_law) const
-{
-  (void)eddy_viscosity_wall_law;
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R8
-  AssertThrow(false, dealii::ExcMessage("set_eddy_viscosity_wall_law(): only in RANS::Operator."));
-}
-
-template<int dim, typename Number>
-void
-Operator<dim, Number>::set_tke_production_from_wall_law(
-  VectorType const & tke_production_from_wall_law,
-  VectorType const & wall_cell_indicator) const
-{
-  (void)tke_production_from_wall_law;
-  (void)wall_cell_indicator;
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R8
-  AssertThrow(false, dealii::ExcMessage("set_tke_production_from_wall_law(): only in RANS::Operator."));
-}
-
-template<int dim, typename Number>
-void
-Operator<dim, Number>::set_velocity_gradient_enriched(std::vector<VectorType> const & velocity_gradient,
-                                                      VectorType const &              indicator) const
-{
-  (void)velocity_gradient;
-  (void)indicator;
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R8
-  AssertThrow(false, dealii::ExcMessage("set_velocity_gradient_enriched(): only in RANS::Operator."));
-}
-
-template<int dim, typename Number>
-std::string
-Operator<dim, Number>::get_dof_name_eddy_viscosity() const
-{
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5-R8
-  AssertThrow(false, dealii::ExcMessage("get_dof_name_eddy_viscosity(): only in RANS::Operator."));
-  return "";
-}
-
-template<int dim, typename Number>
-unsigned int
-Operator<dim, Number>::get_dof_index_eddy_viscosity() const
-{
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R5-R8
-  AssertThrow(false, dealii::ExcMessage("get_dof_index_eddy_viscosity(): only in RANS::Operator."));
-  return 0;
-}
-
-template<int dim, typename Number>
-void
-Operator<dim, Number>::get_turbulent_kinetic_energy(VectorType & dst,
-                                                    BlockVectorType const & solution) const
-{
-  (void)dst;
-  (void)solution;
-  // transitional (RANS refactor): implemented by RANS::Operator; removed from ConvDiff in R8
-  AssertThrow(false, dealii::ExcMessage("get_turbulent_kinetic_energy(): only in RANS::Operator."));
 }
 
 template<int dim, typename Number>

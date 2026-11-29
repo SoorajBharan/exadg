@@ -88,44 +88,6 @@ enum class ScalarType
   kOmegaTransportVariables
 };
 
-/*
- *  The possibly variable viscosity can be treated explicitly (Explicit) or implicitly (Implicit).
- */
-enum class TreatmentOfVariableViscosity
-{
-  Undefined,
-  Explicit,
-  Implicit
-};
-
-enum class TreatmentOfProduction
-{
-  Undefined,
-  Explicit,
-  Implicit
-};
-
-enum class TreatmentOfSquareGradient
-{
-  Undefined,
-  Explicit,
-  Implicit
-};
-
-enum class TreatmentOfDissipation
-{
-  Undefined,
-  Explicit,
-  Implicit
-};
-
-enum class TreatmentOfCrossDiffusion
-{ 
-  Undefined,
-  Explicit,
-  Implicit
-};
-
 /**************************************************************************************/
 /*                                                                                    */
 /*                                 PHYSICAL QUANTITIES                                */
@@ -170,19 +132,6 @@ enum class TreatmentOfSourceTerm
   Undefined,
   Explicit, // additive decomposition (IMEX)
   Implicit
-};
-
-/*
- * Solution of the nonlinear system of the implicit BDF time step:
- *
- *   LinearlyImplicit: one linear solve per time step, linearized at the previous time step
- *   Newton:           Newton iteration for the increment (Bassi et al. 2014, Eqs. 42-43)
- */
-enum class NonlinearSolver
-{
-  Undefined,
-  LinearlyImplicit,
-  Newton
 };
 
 /*

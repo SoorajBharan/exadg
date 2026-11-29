@@ -38,7 +38,7 @@ TimeIntBDFNewton<dim, Number>::TimeIntBDFNewton(
   std::shared_ptr<Operator<dim, Number>>          operator_in,
   std::shared_ptr<HelpersALE<dim, Number> const>  helpers_ale_in,
   std::shared_ptr<ConvDiff::PostProcessorInterface<Number>> postprocessor_in,
-  ConvDiff::Parameters const &                              param_in,
+  Parameters const &                              param_in,
   MPI_Comm const &                                mpi_comm_in,
   bool const                                      is_test_in)
   : TimeIntBDF<dim, Number>(operator_in,
@@ -82,7 +82,7 @@ TimeIntBDFNewton<dim, Number>::evaluate_residual(BlockVectorType &       residua
     mass *= factor;
     this->rans_operator->apply_conv_diff_operator(linear, solution);
     linear.add(-1.0, mass);
-    if(this->param.turbulence_model_data.is_active)
+    if(this->rans_param.turbulence_model_data.is_active)
       this->rans_operator->evaluate_add_turbulence_newton_explicit(turbulence,
                                                                   solution,
                                                                   this->get_next_time(),
@@ -122,7 +122,7 @@ TimeIntBDFNewton<dim, Number>::evaluate_residual(BlockVectorType &       residua
 #endif
 
   // + Newton_Explicit part of the turbulence terms treated Implicit, at solution
-  if(this->param.turbulence_model_data.is_active)
+  if(this->rans_param.turbulence_model_data.is_active)
     this->rans_operator->evaluate_add_turbulence_newton_explicit(residual,
                                                                 solution,
                                                                 this->get_next_time(),
@@ -297,7 +297,7 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
   dealii::Timer timer;
   timer.restart();
 
-  ConvDiff::Parameters const &         param       = this->param;
+  Parameters const &         param       = this->rans_param;
   Newton::SolverData const & newton_data = param.newton_solver_data;
 
   double const scaling_factor_mass = this->bdf.get_gamma0() / this->get_time_step_size();
@@ -342,7 +342,7 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
   this->solution_np = this->solution[0];
 
 #ifdef EXADG_DEBUG
-  print_residual_decomposition = this->param.newton_diagnostics;
+  print_residual_decomposition = this->rans_param.newton_diagnostics;
 #endif
 
   evaluate_residual(residual, this->solution_np, this->rhs_vector, velocity_np);
@@ -351,11 +351,11 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
   double const residual_norm_initial = residual_norm;
 
 #ifdef EXADG_DEBUG
-  if(this->param.newton_diagnostics)
+  if(this->rans_param.newton_diagnostics)
     print_newton_debug(0, residual);
 
   // Jacobian against the finite difference of the residual (first three time steps)
-  if(this->param.newton_diagnostics and n_jacobian_checks < 3)
+  if(this->rans_param.newton_diagnostics and n_jacobian_checks < 3)
   {
     ++n_jacobian_checks;
     check_jacobian(residual, this->rhs_vector, velocity_np);
@@ -452,14 +452,14 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
     ++n_iter_newton;
 
 #ifdef EXADG_DEBUG
-    if(this->param.newton_diagnostics)
+    if(this->rans_param.newton_diagnostics)
       print_newton_debug(n_iter_newton, residual, step_length, n_iter_linear_this);
 
     // Newton slow (6th iteration of a time step): Jacobian check at the current iterate, fixed
     // direction and Newton increment, each with two eps. A finite difference that changes much
     // with eps points to a non-smooth term (limiter, clipping); a difference independent of eps
     // to a missing or wrong Jacobian term.
-    if(this->param.newton_diagnostics and n_iter_newton == 6)
+    if(this->rans_param.newton_diagnostics and n_iter_newton == 6)
     {
       this->pcout << std::endl;
       print_residual_location(residual);
@@ -493,7 +493,7 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
 #ifdef EXADG_DEBUG
   // growth diagnostics: d = Q^{n+1} - Q^n (projected), per Jacobian part and block
   //   R = <d, J_part d> / <d, f M d>   (damping parts: R >= 0)
-  if(this->param.newton_diagnostics and this->param.turbulence_model_data.is_active)
+  if(this->rans_param.newton_diagnostics and this->rans_param.turbulence_model_data.is_active)
   {
     BlockVectorType d, mass_d, part_d;
     this->rans_operator->initialize_dof_vector(d);
@@ -570,13 +570,13 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
 
   // term balance of the enriched wall cells at the x stations, every 10th time step (printed by the
   // next evaluation of the turbulence terms, i.e. at the converged state of this step)
-  if(this->param.newton_diagnostics and not this->param.newton_diagnostics_x_stations.empty() and
+  if(this->rans_param.newton_diagnostics and not this->rans_param.newton_diagnostics_x_stations.empty() and
      this->get_time_step_number() % 10 == 0)
-    this->rans_operator->request_omega_balance(this->param.newton_diagnostics_x_stations,
+    this->rans_operator->request_omega_balance(this->rans_param.newton_diagnostics_x_stations,
                                               this->get_time_step_number());
 
   // wall layer of the enriched variables: first 10 time steps, then every 20th
-  if(this->param.newton_diagnostics and
+  if(this->rans_param.newton_diagnostics and
      (this->get_time_step_number() <= 10 or this->get_time_step_number() % 20 == 0))
     this->rans_operator->print_enrichment_wall_diagnostics(this->solution_np,
                                                           this->get_time_step_number());

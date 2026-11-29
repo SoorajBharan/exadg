@@ -28,10 +28,8 @@
 
 // ExaDG
 #include <exadg/convection_diffusion/spatial_discretization/interface.h>
-#include <exadg/rans_transport_equations/spatial_discretization/turbulence_model.h>
 #include <exadg/convection_diffusion/spatial_discretization/operators/combined_operator.h>
 #include <exadg/convection_diffusion/spatial_discretization/operators/rhs_operator.h>
-#include <exadg/rans_transport_equations/spatial_discretization/operators/turbulence_source_operator.h>
 #include <exadg/convection_diffusion/user_interface/boundary_descriptor.h>
 #include <exadg/convection_diffusion/user_interface/field_functions.h>
 #include <exadg/convection_diffusion/user_interface/parameters.h>
@@ -50,8 +48,6 @@
 
 namespace ExaDG
 {
-template<int dim, typename Number>
-class FunctionEnrichmentRANS;
 namespace ConvDiff
 {
 template<int dim, typename Number>
@@ -124,9 +120,6 @@ public:
    */
   virtual void
   initialize_dof_vector(BlockVectorType & src) const override;
-
-  virtual void
-  initialize_dof_vector_eddy_viscosity(VectorType & src) const;
 
   /*
    * Initialization of velocity dof-vector (in case of numerical velocity field).
@@ -288,9 +281,6 @@ public:
   unsigned int
   get_n_blocks() const;
 
-  TurbulenceModelData const &
-  get_turbulence_model_data() const;
-
   virtual void
   vmult(BlockVectorType & dst, BlockVectorType const & src) const;
 
@@ -335,9 +325,6 @@ public:
   dealii::DoFHandler<dim> const &
   get_dof_handler_velocity() const;
 
-  virtual dealii::DoFHandler<dim> const &
-  get_dof_handler_eddy_viscosity() const;
-
   dealii::types::global_dof_index
   get_number_of_dofs() const;
 
@@ -355,50 +342,6 @@ public:
 
   dealii::AffineConstraints<Number> const &
   get_constraints() const;
-
-  virtual void
-  update_eddy_viscosity(BlockVectorType const & src,
-                        VectorType const * velocity = nullptr) const;
-
-  virtual void
-  get_eddy_viscosity(VectorType & dst) const;
-
-  // wall model: upper bound of the eddy viscosity in the turbulence source terms
-  virtual void
-  set_eddy_viscosity_wall_law(VectorType const & eddy_viscosity_wall_law) const;
-
-  virtual void
-  set_tke_production_from_wall_law(VectorType const & tke_production_from_wall_law,
-                                   VectorType const & wall_cell_indicator) const;
-
-  // wall model: exact velocity gradient of the enriched cells (dim*dim fields) and its indicator,
-  // on the eddy viscosity DoFHandler; replaces the gradient of the velocity field in the cell terms
-  // of the turbulence source terms where indicator = 1
-  virtual void
-  set_velocity_gradient_enriched(std::vector<VectorType> const & velocity_gradient,
-                                 VectorType const &              indicator) const;
-
-  // transitional (RANS refactor, removed in R5/R8): enrichment of RANS variables, implemented by
-  // RANS::Operator; set_function_enrichment_rans() throws in ConvDiff
-  virtual void
-  set_function_enrichment_rans(
-    std::shared_ptr<FunctionEnrichmentRANS<dim, Number>> function_enrichment_rans_in);
-
-  // nullptr in ConvDiff (no enrichment)
-  virtual std::shared_ptr<FunctionEnrichmentRANS<dim, Number>>
-  get_function_enrichment_rans() const;
-
-  /*
-   * Dof index for eddy viscosity (in case of turbulence model with eddy viscosity).
-   */
-  virtual std::string
-  get_dof_name_eddy_viscosity() const;
-
-  virtual unsigned int
-  get_dof_index_eddy_viscosity() const;
-
-  virtual void
-  get_turbulent_kinetic_energy(VectorType & dst, BlockVectorType const & solution) const;
 
   virtual void
   update_time_step_size(double const dt,
@@ -448,7 +391,7 @@ protected:
   vmult_transport_variables(BlockVectorType & dst, BlockVectorType const & src) const;
 
   virtual std::shared_ptr<CombinedOperator<dim, Number>>
-  create_combined_operator() const;
+  create_combined_operator(unsigned int const block) const;
 
   virtual void
   evaluate_convective_term_additional(BlockVectorType &       dst,
@@ -495,9 +438,6 @@ protected:
   std::string
   get_dof_name_velocity() const;
 
-  virtual std::string
-  get_quad_name_eddy_velocity() const;
-
   /*
    * Dof index for velocity (in case of numerical velocity field)
    */
@@ -506,9 +446,6 @@ protected:
 
   unsigned int
   get_quad_index_overintegration() const;
-
-  virtual unsigned int
-  get_quad_index_eddy_velocity() const;
 
   /*
    * Initializes the preconditioner.

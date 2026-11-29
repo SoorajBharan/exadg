@@ -27,6 +27,7 @@
 // ExaDG
 #include <exadg/convection_diffusion/time_integration/time_int_bdf.h>
 #include <exadg/rans_transport_equations/spatial_discretization/operator.h>
+#include <exadg/rans_transport_equations/user_interface/parameters.h>
 
 namespace ExaDG
 {
@@ -47,7 +48,7 @@ public:
   TimeIntBDF(std::shared_ptr<Operator<dim, Number>>                    operator_in,
              std::shared_ptr<HelpersALE<dim, Number> const>            helpers_ale_in,
              std::shared_ptr<ConvDiff::PostProcessorInterface<Number>> postprocessor_in,
-             ConvDiff::Parameters const &                              param_in,
+             Parameters const &                              param_in,
              MPI_Comm const &                                          mpi_comm_in,
              bool const                                                is_test_in);
 
@@ -86,6 +87,8 @@ protected:
 
   // the operator of the RANS transport equations (the same object as pde_operator of ConvDiff)
   std::shared_ptr<Operator<dim, Number>> rans_operator;
+
+  Parameters const & rans_param;
 
 private:
   // enrichment of RANS variables: false until the initial values of the enrichment are set (first
