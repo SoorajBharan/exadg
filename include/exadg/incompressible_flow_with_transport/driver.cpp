@@ -269,7 +269,7 @@ Driver<dim, Number>::setup()
     omega.rans_index = 1;
     omega.shape      = EnrichmentRANS::Shape::Omega;
     omega.log_form   = turbulence_data.positivity_preserving_limiter.at(1) ==
-                     ConvDiff::PositivityPreservingLimiter::LogarithmicTransportVariable;
+                     RANS::PositivityPreservingLimiter::LogarithmicTransportVariable;
     omega.omega_wall_law.beta          = coefficients.at(1);
     omega.omega_wall_law.beta_star     = coefficients.at(2);
     omega.omega_wall_law.cap           = turbulence_data.omega_wall_cap;

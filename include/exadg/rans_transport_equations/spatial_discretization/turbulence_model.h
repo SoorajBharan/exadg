@@ -205,11 +205,7 @@ protected:
 };
 
 } // namespace RANS
-namespace ConvDiff
-{
-using RANS::TurbulenceModel;
-} // namespace ConvDiff
 } // namespace ExaDG
 
-#endif /* INCLUDE_EXADG_RANS_EQUATIONS_SPATIAL_DISCRETIZATION_VISCOSITY_MODEL_BASE_H_ \
+#endif /* INCLUDE_EXADG_RANS_TRANSPORT_EQUATIONS_SPATIAL_DISCRETIZATION_TURBULENCE_MODEL_BASE_H_ \
         */

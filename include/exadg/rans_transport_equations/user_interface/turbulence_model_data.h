@@ -386,17 +386,6 @@ struct TurbulenceModelData
 
 
 } // namespace RANS
-namespace ConvDiff
-{
-using RANS::PositivityPreservingLimiter;
-using RANS::StandardKEpsilonData;
-using RANS::StandardKOmega1988Data;
-using RANS::StandardKOmega2006Data;
-using RANS::TurbulenceDataBase;
-using RANS::TurbulenceEddyViscosityModel;
-using RANS::TurbulenceModelData;
-using RANS::VaryingViscosityType;
-} // namespace ConvDiff
 } // namespace ExaDG
 
-#endif /* INCLUDE_EXADG_RANS_EQUATIONS_USER_INTERFACE_VISCOSITY_MODEL_DATA_H_ */
+#endif /* INCLUDE_EXADG_RANS_TRANSPORT_EQUATIONS_USER_INTERFACE_TURBULENCE_MODEL_DATA_H_ */

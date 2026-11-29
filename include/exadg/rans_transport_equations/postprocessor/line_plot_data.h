@@ -163,16 +163,6 @@ struct LinePlotDataStatistics : public LinePlotDataBase<dim>
 
 
 } // namespace RANS
-namespace ConvDiff
-{
-using RANS::Line;
-using RANS::LinePlotData;
-using RANS::LinePlotDataBase;
-using RANS::LinePlotDataStatistics;
-using RANS::Quantity;
-using RANS::QuantityType;
-} // namespace ConvDiff
-
 } // namespace ExaDG
 
 #endif /* INCLUDE_EXADG_RANS_TRANSPORT_EQUATIONS_POSTPROCESSOR_LINE_PLOT_DATA_H_ */

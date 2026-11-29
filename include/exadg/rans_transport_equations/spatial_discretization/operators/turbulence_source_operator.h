@@ -2090,16 +2090,6 @@ private:
 };
 
 } // namespace RANS
-namespace ConvDiff
-{
-using RANS::TurbulenceSourceOperator;
-using RANS::TurbulenceSourceOperatorData;
-namespace Operators
-{
-using RANS::Operators::TurbulenceSourceKernel;
-using RANS::Operators::TurbulenceSourceKernelData;
-} // namespace Operators
-} // namespace ConvDiff
 } // namespace ExaDG
 
 #endif

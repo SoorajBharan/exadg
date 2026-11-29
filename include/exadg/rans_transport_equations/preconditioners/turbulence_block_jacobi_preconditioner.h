@@ -187,10 +187,6 @@ private:
 };
 
 } // namespace RANS
-namespace ConvDiff
-{
-using RANS::TurbulenceBlockJacobiPreconditioner;
-} // namespace ConvDiff
 } // namespace ExaDG
 
 #endif /* INCLUDE_EXADG_RANS_TRANSPORT_EQUATIONS_PRECONDITIONERS_TURBULENCE_BLOCK_JACOBI_PRECONDITIONER_H_ */

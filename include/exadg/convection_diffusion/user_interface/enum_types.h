@@ -83,9 +83,7 @@ enum class FormulationConvectiveTerm
  */
 enum class ScalarType
 {
-  Scalar,
-  kEpsilonTransportVariables,
-  kOmegaTransportVariables
+  Scalar
 };
 
 /**************************************************************************************/

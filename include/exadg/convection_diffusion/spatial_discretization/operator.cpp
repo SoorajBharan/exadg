@@ -290,7 +290,8 @@ Operator<dim, Number>::setup_operators()
 
     for(unsigned int b = 0; b < n_blocks; ++b)
     {
-      // molecular viscosity only; the turbulent diffusion is part of TurbulenceSourceOperator
+      // diffusivity of the transport equation (a derived operator adds its own diffusion terms,
+      // e.g. RANS: turbulent diffusion in TurbulenceSourceOperator)
       diffusive_kernel_data[b].IP_factor   = param.IP_factor;
       diffusive_kernel_data[b].diffusivity = param.diffusivity;
 
@@ -499,8 +500,8 @@ Operator<dim, Number>::distribute_dofs_after_coarsening_and_refinement()
   // content of the old mesh is cleared first
   affine_constraints.clear();
 
-  // DoFs of the transported quantities (and of the own velocity / eddy viscosity DoFHandlers if
-  // present) on the new mesh, constraints
+  // DoFs of the transported quantities (and of the velocity DoFHandler and the DoFHandlers of a
+  // derived operator, if present) on the new mesh, constraints
   initialize_dof_handler_and_constraints();
 
   print_parameter(pcout,
@@ -855,6 +856,7 @@ Operator<dim, Number>::rhs(BlockVectorType & dst,
                            double const time,
                            VectorType const * velocity) const
 {
+  (void)src;
   // no need to set scaling_factor_mass because the mass operator does not contribute to rhs
 
   for(unsigned int b = 0; b < n_blocks; ++b)
@@ -1079,9 +1081,9 @@ template<int dim, typename Number>
 std::vector<dealii::Vector<float>>
 Operator<dim, Number>::compute_error_indicators(BlockVectorType const & solution) const
 {
-  // one field per transport variable (e.g. k and omega for a RANS model): block b of the solution
-  // lives on dof_handler; blocks behind n_blocks (enrichment of RANS variables) are no fields of
-  // this DoFHandler and are not used
+  // one field per transport variable: block b of the solution lives on dof_handler; blocks behind
+  // n_blocks (blocks of a derived operator, e.g. RANS enrichment) are no fields of this DoFHandler
+  // and are not used
   AssertThrow(solution.n_blocks() >= n_blocks,
               dealii::ExcMessage("compute_error_indicators(): the solution has fewer blocks than transport variables."));
 

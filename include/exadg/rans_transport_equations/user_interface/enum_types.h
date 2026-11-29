@@ -79,17 +79,6 @@ enum class NonlinearSolver
 };
 
 } // namespace RANS
-
-// transitional (RANS refactor, removed in R9): old names of the enums for the applications
-namespace ConvDiff
-{
-using RANS::NonlinearSolver;
-using RANS::TreatmentOfCrossDiffusion;
-using RANS::TreatmentOfDissipation;
-using RANS::TreatmentOfProduction;
-using RANS::TreatmentOfSquareGradient;
-using RANS::TreatmentOfVariableViscosity;
-} // namespace ConvDiff
 } // namespace ExaDG
 
 #endif /* INCLUDE_EXADG_RANS_TRANSPORT_EQUATIONS_USER_INTERFACE_ENUM_TYPES_H_ */

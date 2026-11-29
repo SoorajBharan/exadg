@@ -56,14 +56,15 @@ public:
   }
 
   /*
-   * Enrichment of RANS variables: preconditioner of the blocks after the RANS variables
-   * (W_tilde of the enriched variables), dst = P^{-1} src for these blocks only
+   * Preconditioner of the blocks after the transport variables (blocks of a derived operator, e.g.
+   * RANS: W_tilde of the enriched variables), dst = P^{-1} src for these blocks only
    */
   void
-  set_enrichment_preconditioner(
-    std::function<void(BlockVectorType &, BlockVectorType const &)> const & enrichment_vmult_in)
+  set_additional_blocks_preconditioner(
+    std::function<void(BlockVectorType &, BlockVectorType const &)> const &
+      additional_blocks_vmult_in)
   {
-    enrichment_vmult = enrichment_vmult_in;
+    additional_blocks_vmult = additional_blocks_vmult_in;
   }
 
   bool
@@ -94,7 +95,7 @@ public:
     AssertThrow(src.n_blocks() >= preconditioner.size(),
                 dealii::ExcMessage("BlockPreconditioner: fewer blocks than preconditioners."));
 
-    // RANS variables; no preconditioner (None): identity
+    // transport variables; no preconditioner (None): identity
     for(unsigned int b = 0; b < preconditioner.size(); ++b)
     {
       if(preconditioner[b])
@@ -106,9 +107,9 @@ public:
     // enrichment blocks
     if(src.n_blocks() > preconditioner.size())
     {
-      AssertThrow(enrichment_vmult,
-                  dealii::ExcMessage("BlockPreconditioner: no preconditioner of the enrichment blocks."));
-      enrichment_vmult(dst, src);
+      AssertThrow(additional_blocks_vmult,
+                  dealii::ExcMessage("BlockPreconditioner: no preconditioner of the additional blocks."));
+      additional_blocks_vmult(dst, src);
     }
 
 #ifdef EXADG_PROFILE
@@ -132,8 +133,8 @@ public:
 private:
   std::vector<std::shared_ptr<PreconditionerBase<Number>>> preconditioner;
 
-  // enrichment blocks (set_enrichment_preconditioner)
-  std::function<void(BlockVectorType &, BlockVectorType const &)> enrichment_vmult;
+  // blocks after the transport variables (set_additional_blocks_preconditioner)
+  std::function<void(BlockVectorType &, BlockVectorType const &)> additional_blocks_vmult;
 };
 
   } // namespace ConvDiff

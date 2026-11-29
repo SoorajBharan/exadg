@@ -56,7 +56,8 @@ write_output(OutputDataBase const &          output_data,
 
   for(unsigned int b = 0; b < solution_vector.n_blocks(); ++b)
   {
-    // only blocks on this DoFHandler (enrichment blocks, e.g. omega_tilde, live on another layout)
+    // only blocks on this DoFHandler (blocks of a derived operator, e.g. RANS enrichment, live on
+    // another layout)
     if(solution_vector.block(b).size() != dof_handler.n_dofs())
       continue;
 

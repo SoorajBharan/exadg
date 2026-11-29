@@ -479,7 +479,7 @@ Operator<dim, Number>::set_function_enrichment_rans(
       }
 
     // preconditioner of the W_tilde blocks
-    this->block_preconditioner.set_enrichment_preconditioner(
+    this->block_preconditioner.set_additional_blocks_preconditioner(
       [this](BlockVectorType & dst, BlockVectorType const & src) {
         this->apply_enrichment_preconditioner(dst, src);
       });
