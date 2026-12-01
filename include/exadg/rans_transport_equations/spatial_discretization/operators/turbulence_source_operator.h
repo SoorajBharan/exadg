@@ -185,6 +185,9 @@ public:
     point_input.reinit(n_variables);
     point_eddy_viscosity.reinit(n_variables);
     point_diffusion_viscosity.reinit(n_variables);
+    point_input_previous_step.reinit(n_variables);
+    point_eddy_viscosity_previous_step.reinit(n_variables);
+    point_diffusion_viscosity_previous_step.reinit(n_variables);
     point_production.reinit(n_variables);
     point_dissipation.reinit(n_variables);
     point_cross_diffusion.reinit(n_variables);
@@ -222,6 +225,7 @@ public:
 
     stored_cell_solution_gradient.resize(n_cell_batches * cell_solution_gradient.size());
     stored_cell_viscosity.resize(n_cell_batches * cell_viscosity.size());
+    stored_cell_eddy_viscosity_previous_step.resize(n_cell_batches * cell_eddy_viscosity_previous_step.size());
     stored_cell_viscosity_derivative.resize(n_cell_batches * cell_viscosity_derivative.size());
     stored_cell_production_jacobian.resize(n_cell_batches * cell_production_jacobian.size());
     stored_cell_dissipation_jacobian.resize(n_cell_batches * cell_dissipation_jacobian.size());
@@ -237,8 +241,8 @@ public:
       stored_face_solution[side].resize(n_face_batches * face_solution[side].size());
       stored_face_normal_gradient[side].resize(n_face_batches * face_normal_gradient[side].size());
       stored_face_viscosity[side].resize(n_face_batches * face_viscosity[side].size());
-      stored_face_viscosity_derivative[side].resize(n_face_batches *
-                                                    face_viscosity_derivative[side].size());
+      stored_face_eddy_viscosity_previous_step[side].resize(n_face_batches * face_eddy_viscosity_previous_step[side].size());
+      stored_face_viscosity_derivative[side].resize(n_face_batches * face_viscosity_derivative[side].size());
     }
     stored_tau.resize(n_face_batches);
 
@@ -347,6 +351,72 @@ public:
   }
 
   /*
+   * frozen_eddy_viscosity_logarithmic_k: Q^n, the solution of the previous time step (copy with
+   * ghost values, as the linearization point). nu_T^n = k^n / omega_r^n is computed from it at the
+   * quadrature points, so that nu_T^n = nu_t exactly when Q = Q^n.
+   */
+  void
+  set_solution_previous_step_ptr(BlockVectorType const & solution_previous_step_in)
+  {
+    AssertThrow(solution_previous_step_in.n_blocks() >= n_variables,
+                dealii::ExcMessage("Number of solution blocks does not match the turbulence model."));
+
+    solution_previous_step.own() = solution_previous_step_in;
+    solution_previous_step->update_ghost_values();
+    frozen_eddy_viscosity = true;
+  }
+
+  // values of Q^n at the points of cell into cell_solution_previous_step; before the gather of the
+  // linearization point, since it uses the same integrators
+  void
+  gather_solution_previous_step_cell(unsigned int const cell) const
+  {
+    for(unsigned int i = 0; i < n_variables; ++i)
+    {
+      integrator_solution[i]->reinit(cell);
+      integrator_solution[i]->gather_evaluate(solution_previous_step->block(i),
+                                              dealii::EvaluationFlags::values);
+      for(unsigned int q = 0; q < n_q_points_cell; ++q)
+        cell_solution_previous_step[index(q, i)] = integrator_solution[i]->get_value(q);
+    }
+  }
+
+  // the same at the points of face, side 0 (e-) or 1 (e+)
+  void
+  gather_solution_previous_step_face(unsigned int const side, unsigned int const face) const
+  {
+    for(unsigned int i = 0; i < n_variables; ++i)
+    {
+      face_integrator_solution[side][i]->reinit(face);
+      face_integrator_solution[side][i]->gather_evaluate(solution_previous_step->block(i),
+                                                         dealii::EvaluationFlags::values);
+      for(unsigned int q = 0; q < n_q_points_face; ++q)
+        face_solution_previous_step[side][index(q, i)] =
+          face_integrator_solution[side][i]->get_value(q);
+    }
+  }
+
+  // nu_T^n at one point from the values of Q^n (transported form), with the same model function as
+  // nu_t at the linearization point (k_bar / omega_r, realizability limiter with grad u)
+  scalar
+  compute_eddy_viscosity_previous_step(scalar const * values_previous_step,
+                                       tensor const & velocity_gradient) const
+  {
+    rans_model->set_physical_variables(
+      dealii::ArrayView<scalar const>(values_previous_step, n_variables),
+      dealii::ArrayView<vector const>(),
+      point_input_previous_step);
+    point_input_previous_step.velocity_gradient   = velocity_gradient;
+    point_input_previous_step.compute_derivatives = false;
+
+    rans_model->evaluate_viscosities(point_input_previous_step,
+                                     point_eddy_viscosity_previous_step,
+                                     point_diffusion_viscosity_previous_step);
+
+    return point_eddy_viscosity_previous_step.value;
+  }
+
+  /*
    * Wall model: upper bound nu_t^psi of the eddy viscosity (DG field on the eddy viscosity
    * DoFHandler, 1e20 = no bound). The vector must stay alive (driver member).
    */
@@ -392,6 +462,9 @@ public:
   {
     integrator_velocity->reinit(cell);
     integrator_velocity->gather_evaluate(*velocity, dealii::EvaluationFlags::gradients);
+
+    if(frozen_eddy_viscosity)
+      gather_solution_previous_step_cell(cell);
 
     for(unsigned int i = 0; i < n_variables; ++i)
     {
@@ -467,6 +540,9 @@ public:
         tke_production_from_wall_law != nullptr ? integrator_wall_cell_indicator->get_value(q) :
                                                   zero_q;
 
+      if(frozen_eddy_viscosity)
+        cell_eddy_viscosity_previous_step[q] = compute_eddy_viscosity_previous_step(cell_solution_previous_step.data() + index(q, 0), velocity_gradient);
+
       evaluate_point(q,
                      velocity_gradient,
                      nu_t_wall_law_q,
@@ -488,6 +564,8 @@ public:
     cell_solution.resize(n_q_points_cell * n_variables);
     cell_solution_gradient.resize(n_q_points_cell * n_variables);
     cell_viscosity.resize(n_q_points_cell);
+    cell_eddy_viscosity_previous_step.resize(n_q_points_cell);
+    cell_solution_previous_step.resize(n_q_points_cell * n_variables);
 #ifdef EXADG_DEBUG
     debug_viscosity_unbounded.resize(n_q_points_cell);
     debug_nu_t_wall_law.resize(n_q_points_cell);
@@ -535,6 +613,9 @@ public:
       point_input);
     point_input.velocity_gradient   = velocity_gradient;
     point_input.compute_derivatives = true;
+
+    if(frozen_eddy_viscosity)
+      point_input.eddy_viscosity_previous_step = bounded_eddy_viscosity_previous_step(cell_eddy_viscosity_previous_step[q]);
 
     // nu_t and the diffusion viscosity nu_D with d nu / d Q_j, used by all terms (explicit and
     // implicit treatment); cell_viscosity is nu_D (Wilcox 1988: nu_D = nu_t)
@@ -636,6 +717,9 @@ public:
       face_integrator_velocity[side]->reinit(face);
       face_integrator_velocity[side]->gather_evaluate(*velocity, dealii::EvaluationFlags::gradients);
 
+      if(frozen_eddy_viscosity)
+        gather_solution_previous_step_face(side, face);
+
       for(unsigned int i = 0; i < n_variables; ++i)
       {
         face_integrator_solution[side][i]->reinit(face);
@@ -654,6 +738,9 @@ public:
                                   face_integrator_solution[side][i]->get_normal_derivative(q));
 
         evaluate_face_point(side, q, face_integrator_velocity[side]->get_gradient(q));
+
+        if(frozen_eddy_viscosity)
+          face_eddy_viscosity_previous_step[side][q] = compute_eddy_viscosity_previous_step(face_solution_previous_step[side].data() + index(q, 0), face_integrator_velocity[side]->get_gradient(q));
       }
     }
 
@@ -678,6 +765,9 @@ public:
 
     face_integrator_velocity[0]->reinit(face);
     face_integrator_velocity[0]->gather_evaluate(*velocity, dealii::EvaluationFlags::gradients);
+
+    if(frozen_eddy_viscosity)
+      gather_solution_previous_step_face(0, face);
 
     for(unsigned int i = 0; i < n_variables; ++i)
     {
@@ -713,6 +803,14 @@ public:
 
       evaluate_face_point(0, q, face_integrator_velocity[0]->get_gradient(q));
       copy_boundary_viscosity(q);
+
+      if(frozen_eddy_viscosity)
+      {
+        face_eddy_viscosity_previous_step[0][q] = compute_eddy_viscosity_previous_step(
+          face_solution_previous_step[0].data() + index(q, 0),
+          face_integrator_velocity[0]->get_gradient(q));
+        face_eddy_viscosity_previous_step[1][q] = face_eddy_viscosity_previous_step[0][q];
+      }
     }
 
     tau = face_integrator_solution[0][0]->read_cell_data(array_penalty_parameter) *
@@ -736,6 +834,8 @@ public:
       face_solution[side].resize(n_q_points_face * n_variables);
       face_normal_gradient[side].resize(n_q_points_face * n_variables);
       face_viscosity[side].resize(n_q_points_face);
+      face_eddy_viscosity_previous_step[side].resize(n_q_points_face);
+      face_solution_previous_step[side].resize(n_q_points_face * n_variables);
       face_viscosity_derivative[side].resize(n_q_points_face * n_variables);
     }
   }
@@ -903,6 +1003,7 @@ public:
   {
     copy_to_storage(cell_solution_gradient, stored_cell_solution_gradient, cell);
     copy_to_storage(cell_viscosity, stored_cell_viscosity, cell);
+    copy_to_storage(cell_eddy_viscosity_previous_step, stored_cell_eddy_viscosity_previous_step, cell);
     copy_to_storage(cell_viscosity_derivative, stored_cell_viscosity_derivative, cell);
     copy_to_storage(cell_production_jacobian, stored_cell_production_jacobian, cell);
     copy_to_storage(cell_dissipation_jacobian, stored_cell_dissipation_jacobian, cell);
@@ -921,6 +1022,7 @@ public:
   {
     copy_from_storage(stored_cell_solution_gradient, cell_solution_gradient, cell);
     copy_from_storage(stored_cell_viscosity, cell_viscosity, cell);
+    copy_from_storage(stored_cell_eddy_viscosity_previous_step, cell_eddy_viscosity_previous_step, cell);
     copy_from_storage(stored_cell_viscosity_derivative, cell_viscosity_derivative, cell);
     copy_from_storage(stored_cell_production_jacobian, cell_production_jacobian, cell);
     copy_from_storage(stored_cell_dissipation_jacobian, cell_dissipation_jacobian, cell);
@@ -1085,6 +1187,9 @@ public:
       copy_to_storage(face_solution[side], stored_face_solution[side], face);
       copy_to_storage(face_normal_gradient[side], stored_face_normal_gradient[side], face);
       copy_to_storage(face_viscosity[side], stored_face_viscosity[side], face);
+      copy_to_storage(face_eddy_viscosity_previous_step[side],
+                      stored_face_eddy_viscosity_previous_step[side],
+                      face);
       copy_to_storage(face_viscosity_derivative[side],
                       stored_face_viscosity_derivative[side],
                       face);
@@ -1252,12 +1357,46 @@ public:
   }
 #endif
 
+  bool
+  is_frozen_block(unsigned int const block) const
+  {
+    return frozen_eddy_viscosity and block == 0;
+  }
+
+  scalar
+  bounded_eddy_viscosity_previous_step(scalar const & eddy_viscosity) const
+  {
+    return std::max(eddy_viscosity,
+                    dealii::make_vectorized_array<Number>(std::numeric_limits<Number>::min()));
+  }
+
+  // turbulent viscosity of the diffusion of block at cell point q: nu_T^n (frozen ln k block) or
+  // nu_D at the linearization point
+  scalar
+  get_cell_turbulent_viscosity(unsigned int const q, unsigned int const block) const
+  {
+    return is_frozen_block(block) ?
+             bounded_eddy_viscosity_previous_step(cell_eddy_viscosity_previous_step[q]) :
+             cell_viscosity[q];
+  }
+
+  // the same at face point q of side
+  scalar
+  get_face_turbulent_viscosity(unsigned int const side,
+                               unsigned int const q,
+                               unsigned int const block) const
+  {
+    return is_frozen_block(block) ?
+             bounded_eddy_viscosity_previous_step(face_eddy_viscosity_previous_step[side][q]) :
+             face_viscosity[side][q];
+  }
+
   vector
   get_diffusion_cell_flux(unsigned int const q, unsigned int const block) const
   {
     scalar const sigma = dealii::make_vectorized_array<Number>(data.eddy_viscosity_factor[block]);
 
-    return sigma * cell_viscosity[q] * cell_solution_gradient[index(q, block)];
+    return sigma * get_cell_turbulent_viscosity(q, block) * cell_solution_gradient[index(q, block)];
   }
 
   /*
@@ -1276,12 +1415,13 @@ public:
   {
     scalar const sigma = dealii::make_vectorized_array<Number>(data.eddy_viscosity_factor[block]);
 
+    // eta = sum_j d nu_t / d Q_j dQ_j (frozen_eddy_viscosity_logarithmic_k, ln k block: 0)
     scalar eta = dealii::make_vectorized_array<Number>(0.0);
-    for(unsigned int j = 0; j < n_variables; ++j)
-      eta += cell_viscosity_derivative[index(q, j)] * values[j];
+    if(not is_frozen_block(block))
+      for(unsigned int j = 0; j < n_variables; ++j)
+        eta += cell_viscosity_derivative[index(q, j)] * values[j];
 
-    return sigma * (cell_viscosity[q] * gradients[block] +
-                    eta * cell_solution_gradient[index(q, block)]);
+    return sigma * (get_cell_turbulent_viscosity(q, block) * gradients[block] + eta * cell_solution_gradient[index(q, block)]);
   }
 
   /*
@@ -1306,8 +1446,8 @@ public:
   {
     scalar const sigma = dealii::make_vectorized_array<Number>(data.eddy_viscosity_factor[block]);
 
-    scalar const viscosity_m = sigma * face_viscosity[0][q];
-    scalar const viscosity_p = sigma * face_viscosity[1][q];
+    scalar const viscosity_m = sigma * get_face_turbulent_viscosity(0, q, block);
+    scalar const viscosity_p = sigma * get_face_turbulent_viscosity(1, q, block);
     scalar const viscosity_penalty =
       boundary_face ? viscosity_m : std::max(viscosity_m, viscosity_p);
 
@@ -1360,6 +1500,12 @@ public:
         eta_p += face_viscosity_derivative[1][index(q, j)] * values_p[j];
     }
 
+    if(is_frozen_block(block))
+    {
+      eta_m = zero;
+      eta_p = zero;
+    }
+
     // increment of variable "block" on the exterior side
     scalar increment_p, increment_normal_gradient_p;
     if(boundary_face)
@@ -1376,8 +1522,8 @@ public:
       increment_normal_gradient_p = normal_gradients_p[block];
     }
 
-    scalar const viscosity_m = sigma * face_viscosity[0][q];
-    scalar const viscosity_p = sigma * face_viscosity[1][q];
+    scalar const viscosity_m = sigma * get_face_turbulent_viscosity(0, q, block);
+    scalar const viscosity_p = sigma * get_face_turbulent_viscosity(1, q, block);
 
     scalar const viscosity_increment_m = sigma * eta_m;
     scalar const viscosity_increment_p = sigma * eta_p;
@@ -1472,6 +1618,9 @@ private:
       copy_from_storage(stored_face_solution[side], face_solution[side], face);
       copy_from_storage(stored_face_normal_gradient[side], face_normal_gradient[side], face);
       copy_from_storage(stored_face_viscosity[side], face_viscosity[side], face);
+      copy_from_storage(stored_face_eddy_viscosity_previous_step[side],
+                        face_eddy_viscosity_previous_step[side],
+                        face);
       copy_from_storage(stored_face_viscosity_derivative[side],
                         face_viscosity_derivative[side],
                         face);
@@ -1671,6 +1820,11 @@ private:
   mutable RANSPointInput<dim, Number> point_input;
   mutable RANSViscosity<Number>       point_eddy_viscosity;
   mutable RANSViscosity<Number>       point_diffusion_viscosity;
+
+  mutable RANSPointInput<dim, Number> point_input_previous_step;
+  mutable RANSViscosity<Number>       point_eddy_viscosity_previous_step;
+  mutable RANSViscosity<Number>       point_diffusion_viscosity_previous_step;
+
   mutable RANSSourceTerm<dim, Number> point_production;
   mutable RANSSourceTerm<dim, Number> point_dissipation;
   mutable RANSSourceTerm<dim, Number> point_cross_diffusion;
@@ -1682,6 +1836,11 @@ private:
   // wall model: upper bound nu_t^psi of the eddy viscosity (nullptr: no bound)
   VectorType const *              eddy_viscosity_wall_law = nullptr;
   std::shared_ptr<IntegratorCell> integrator_wall_law;
+
+  bool                                                 frozen_eddy_viscosity = false;
+  mutable lazy_ptr<BlockVectorType>                    solution_previous_step;
+  mutable dealii::AlignedVector<scalar>                cell_solution_previous_step;
+  mutable std::array<dealii::AlignedVector<scalar>, 2> face_solution_previous_step;
 
   VectorType const *              tke_production_from_wall_law = nullptr;
   std::shared_ptr<IntegratorCell> integrator_tke_production_from_wall_law;
@@ -1712,6 +1871,7 @@ private:
   mutable dealii::AlignedVector<scalar> cell_solution;
   mutable dealii::AlignedVector<vector> cell_solution_gradient;
   mutable dealii::AlignedVector<scalar> cell_viscosity;
+  mutable dealii::AlignedVector<scalar> cell_eddy_viscosity_previous_step;
 #ifdef EXADG_DEBUG
   // diagnostics: nu_D before the wall-law bound and the bound nu_t^psi (unclamped), per point
   mutable dealii::AlignedVector<scalar> debug_viscosity_unbounded;
@@ -1734,6 +1894,7 @@ private:
   mutable std::array<dealii::AlignedVector<scalar>, 2> face_solution;
   mutable std::array<dealii::AlignedVector<scalar>, 2> face_normal_gradient;
   mutable std::array<dealii::AlignedVector<scalar>, 2> face_viscosity;
+  mutable std::array<dealii::AlignedVector<scalar>, 2> face_eddy_viscosity_previous_step;
   mutable std::array<dealii::AlignedVector<scalar>, 2> face_viscosity_derivative;
 
   // boundary face: true if the boundary condition of variable i is Dirichlet, false if Neumann
@@ -1749,6 +1910,7 @@ private:
   // stored at b * (size of the corresponding cell_* / face_* array), see store_cell(), store_face()
   mutable dealii::AlignedVector<vector> stored_cell_solution_gradient;
   mutable dealii::AlignedVector<scalar> stored_cell_viscosity;
+  mutable dealii::AlignedVector<scalar> stored_cell_eddy_viscosity_previous_step;
   mutable dealii::AlignedVector<scalar> stored_cell_viscosity_derivative;
   mutable dealii::AlignedVector<scalar> stored_cell_production_jacobian;
   mutable dealii::AlignedVector<scalar> stored_cell_dissipation_jacobian;
@@ -1761,6 +1923,7 @@ private:
   mutable std::array<dealii::AlignedVector<scalar>, 2> stored_face_solution;
   mutable std::array<dealii::AlignedVector<scalar>, 2> stored_face_normal_gradient;
   mutable std::array<dealii::AlignedVector<scalar>, 2> stored_face_viscosity;
+  mutable std::array<dealii::AlignedVector<scalar>, 2> stored_face_eddy_viscosity_previous_step;
   mutable std::array<dealii::AlignedVector<scalar>, 2> stored_face_viscosity_derivative;
   mutable dealii::AlignedVector<scalar>                stored_tau;
 };

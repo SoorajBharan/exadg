@@ -39,6 +39,7 @@ Parameters::Parameters()
     preconditioner_update_tolerance(0.2),
     preconditioner_update_max_time_steps(10),
     newton_damping(false),
+    newton_solver_max_increment_ln(0.0),
     newton_diagnostics(true),
     cell_dirichlet_penalty_factor(1.0e6)
 {
@@ -52,8 +53,7 @@ Parameters::check() const
   // MATHEMATICAL MODEL
   if(turbulence_model_data.is_active)
     AssertThrow(number_of_transport_variables == 2,
-                dealii::ExcMessage("The turbulence models are two-equation models: set "
-                                   "number_of_transport_variables = 2."));
+                dealii::ExcMessage("The turbulence models are two-equation models: set number_of_transport_variables = 2."));
 
   // TURBULENCE
   if(turbulence_model_data.is_active)
@@ -70,11 +70,24 @@ Parameters::check() const
                 dealii::ExcMessage("Parameter treatment_of_square_gradient must be defined."));
     AssertThrow(turbulence_model_data.positivity_preserving_limiter.size() ==
                   number_of_transport_variables,
-                dealii::ExcMessage("Turbulence model: specify one positivity_preserving_limiter "
-                                   "per transport variable."));
+                dealii::ExcMessage("Turbulence model: specify one positivity_preserving_limiter per transport variable."));
+
+    if(turbulence_model_data.frozen_eddy_viscosity_logarithmic_k)
+    {
+      AssertThrow(turbulence_model_data.turbulence_model ==
+                    TurbulenceEddyViscosityModel::StandardKOmega1988,
+                  dealii::ExcMessage("frozen_eddy_viscosity_logarithmic_k is implemented for the k-omega 1988 model only."));
+      AssertThrow(turbulence_model_data.positivity_preserving_limiter[0] ==
+                    PositivityPreservingLimiter::LogarithmicTransportVariable,
+                  dealii::ExcMessage("frozen_eddy_viscosity_logarithmic_k needs k as LogarithmicTransportVariable (ln k)."));
+      AssertThrow(nonlinear_solver == NonlinearSolver::Newton,
+                  dealii::ExcMessage("frozen_eddy_viscosity_logarithmic_k needs the Newton solver (NonlinearSolver::Newton)."));
+      AssertThrow(not turbulence_model_data.omega_enrichment,
+                  dealii::ExcMessage("frozen_eddy_viscosity_logarithmic_k is not implemented with the enrichment of omega."));
+    }
+
     AssertThrow(turbulence_model_data.turbulence_data_base != nullptr,
-                dealii::ExcMessage("Turbulence model: call "
-                                   "initialize_and_set_turbulence_coefficients()."));
+                dealii::ExcMessage("Turbulence model: call initialize_and_set_turbulence_coefficients()."));
   }
 
   // NONLINEAR SOLVER
@@ -86,6 +99,8 @@ Parameters::check() const
     AssertThrow(problem_type == ConvDiff::ProblemType::Unsteady and
                   temporal_discretization == ConvDiff::TemporalDiscretization::BDF,
                 dealii::ExcMessage("The Newton solver is only implemented for BDF time stepping."));
+    AssertThrow(newton_solver_max_increment_ln >= 0.0,
+                dealii::ExcMessage("newton_solver_max_increment_ln must not be negative (0: off)."));
   }
 
   // CELL DIRICHLET
@@ -125,6 +140,7 @@ Parameters::print_parameters_nonlinear_solver(dealii::ConditionalOStream const &
                     "Preconditioner update max time steps",
                     preconditioner_update_max_time_steps);
     print_parameter(pcout, "Newton damping", newton_damping);
+    print_parameter(pcout, "Newton maximum log increment", newton_solver_max_increment_ln);
     print_parameter(pcout, "Newton diagnostics (debug)", newton_diagnostics);
   }
 }

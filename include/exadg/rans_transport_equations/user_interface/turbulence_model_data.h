@@ -243,6 +243,8 @@ struct TurbulenceModelData
   // k dissipation beta* k omega with the signed k (negative k damped back to 0) instead of k_bar
   bool                         signed_k_dissipation{false};
 
+  bool                         frozen_eddy_viscosity_logarithmic_k{false};
+
   bool                         omega_enrichment{false};
   OmegaWallCap                 omega_wall_cap{OmegaWallCap::ShiftedWallDistance};
   double                       omega_wall_cap_y_plus_shift{0.5};
@@ -319,6 +321,10 @@ struct TurbulenceModelData
       print_parameter(pcout, "Realizability limiter", use_realizability_limiter);
       print_parameter(pcout, "k smoothing (k_bar)", k_smoothing);
       print_parameter(pcout, "Signed k dissipation", signed_k_dissipation);
+
+      print_parameter(pcout,
+                      "Frozen eddy viscosity in the ln k equation",
+                      frozen_eddy_viscosity_logarithmic_k);
 
       print_parameter(pcout, "Omega enrichment", omega_enrichment);
       if(omega_enrichment)

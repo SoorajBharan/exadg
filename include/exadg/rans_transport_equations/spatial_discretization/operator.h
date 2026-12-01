@@ -192,6 +192,9 @@ public:
                                  VectorType const &              indicator) const;
 
   void
+  set_solution_previous_step(BlockVectorType const & solution_previous_step) const;
+
+  void
   set_function_enrichment_rans(
     std::shared_ptr<FunctionEnrichmentRANS<dim, Number>> function_enrichment_rans_in);
 

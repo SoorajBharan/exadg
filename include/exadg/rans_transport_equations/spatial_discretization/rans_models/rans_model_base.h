@@ -68,6 +68,8 @@ struct RANSPointInput
 
   // velocity gradient, [i][j] = d u_i / d x_j
   tensor velocity_gradient;
+  scalar eddy_viscosity_previous_step     = dealii::make_vectorized_array<Number>(0.0);
+  bool   use_eddy_viscosity_previous_step = false;
 
   // false: values only (Explicit treatment), the model may skip all Jacobians
   bool compute_derivatives = true;

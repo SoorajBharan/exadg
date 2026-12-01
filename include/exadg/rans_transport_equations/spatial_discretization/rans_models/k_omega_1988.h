@@ -186,7 +186,9 @@ public:
       vector const grad_W           = (one / input.values[1]) * input.gradients[1];
       scalar const grad_K_square    = grad_K * grad_K;
       scalar const grad_W_square    = grad_W * grad_W;
-      scalar const coefficient_K    = nu + sigma_star * nu_D;
+
+      scalar const coefficient_K = input.use_eddy_viscosity_previous_step ? nu + sigma_star * input.eddy_viscosity_previous_step : nu + sigma_star * nu_D;
+
       scalar const coefficient_W    = nu + sigma * nu_D;
 
       square_gradient.value[0] = coefficient_K * grad_K_square;
@@ -194,10 +196,13 @@ public:
 
       if(input.compute_derivatives)
       {
-        square_gradient.jacobian[square_gradient.index(0, 0)] =
-          sigma_star * grad_K_square * diffusion_viscosity.derivative[0];
-        square_gradient.jacobian[square_gradient.index(0, 1)] =
-          sigma_star * grad_K_square * diffusion_viscosity.derivative[1];
+        if(not input.use_eddy_viscosity_previous_step)
+        {
+          square_gradient.jacobian[square_gradient.index(0, 0)] =
+            sigma_star * grad_K_square * diffusion_viscosity.derivative[0];
+          square_gradient.jacobian[square_gradient.index(0, 1)] =
+            sigma_star * grad_K_square * diffusion_viscosity.derivative[1];
+        }
         square_gradient.jacobian[square_gradient.index(1, 0)] =
           sigma * grad_W_square * diffusion_viscosity.derivative[0];
         square_gradient.jacobian[square_gradient.index(1, 1)] =
@@ -407,13 +412,19 @@ private:
     else if(k_log and omega_log)
     {
       // Case 2: K = ln k, W = ln omega (k > 0, omega > 0)
-      production.value[0] = G / omega_r;
+      if(input.use_eddy_viscosity_previous_step)
+        production.value[0] = input.eddy_viscosity_previous_step * G / tke;
+      else
+        production.value[0] = G / omega_r;
       production.value[1] = alpha * G / omega_r;
 
       if(input.compute_derivatives)
       {
-        production.jacobian[production.index(0, 1)] =
-          -G * omega_derivative_sign * omega / omega_limited_square;
+        if(input.use_eddy_viscosity_previous_step)
+          production.jacobian[production.index(0, 0)] = -production.value[0];
+        else
+          production.jacobian[production.index(0, 1)] =
+            -G * omega_derivative_sign * omega / omega_limited_square;
         production.jacobian[production.index(1, 1)] =
           -alpha * G * omega_derivative_sign * omega / omega_limited_square;
       }
@@ -513,13 +524,24 @@ private:
     }
     else if(k_log and omega_log)
     {
-      // Case 2: K = ln k, W = ln omega (k > 0, omega > 0)
-      dissipation.value[0] = beta_star * omega_r;
+      if(input.use_eddy_viscosity_previous_step)
+      {
+        dissipation.value[0] = beta_star * tke / input.eddy_viscosity_previous_step;
+      }
+      else {
+        dissipation.value[0] = beta_star * omega_r;
+      }
       dissipation.value[1] = beta * omega_r;
 
       if(input.compute_derivatives)
       {
-        dissipation.jacobian[dissipation.index(0, 1)] = beta_star * omega_derivative_sign * omega;
+        if(input.use_eddy_viscosity_previous_step)
+        {
+          dissipation.jacobian[dissipation.index(0, 0)] = dissipation.value[0];
+        }
+        else {
+          dissipation.jacobian[dissipation.index(0, 1)] = beta_star * omega_derivative_sign * omega;
+        }
         dissipation.jacobian[dissipation.index(1, 1)] = beta * omega_derivative_sign * omega;
       }
     }

@@ -314,6 +314,9 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
   auto t_prof_rhs = SectionProfile::Clock::now();
 #endif
 
+  if(param.turbulence_model_data.frozen_eddy_viscosity_logarithmic_k)
+    this->rans_operator->set_solution_previous_step(this->solution[0]);
+
   // constant part of the right-hand side: b (no turbulence) + Explicit turbulence terms at Q^n
   this->assemble_right_hand_side(velocity_np);
 
@@ -407,6 +410,28 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
 
     double step_length = 1.0;
 
+    // logarithmic variables (ln k, ln omega): a change of ln phi by d is a factor e^d in phi, which
+    // enters nu_t and the source terms exponentially. Limit max |d ln phi| per Newton iteration.
+    if(param.newton_solver_max_increment_ln > 0.0)
+    {
+      double maximum_log_increment = 0.0;
+      for(unsigned int b = 0; b < increment.n_blocks(); ++b)
+      {
+        bool const logarithmic =
+          b < param.turbulence_model_data.positivity_preserving_limiter.size() and
+          param.turbulence_model_data.positivity_preserving_limiter[b] ==
+            PositivityPreservingLimiter::LogarithmicTransportVariable;
+
+        // linfty_norm(): maximum over all processes
+        if(logarithmic)
+          maximum_log_increment =
+            std::max(maximum_log_increment, double(increment.block(b).linfty_norm()));
+      }
+
+      if(maximum_log_increment > param.newton_solver_max_increment_ln)
+        step_length = param.newton_solver_max_increment_ln / maximum_log_increment;
+    }
+
     if(param.newton_damping)
     {
       // line search: halve the step until the residual norm decreases sufficiently
@@ -441,8 +466,8 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
     }
     else
     {
-      // Q^{j+1} = Q^j + dQ
-      this->solution_np.add(1.0, increment);
+      // Q^{j+1} = Q^j + lambda dQ (lambda = 1 unless the log increment is limited)
+      this->solution_np.add(step_length, increment);
       this->rans_operator->enforce_positivity(this->solution_np);
 
       evaluate_residual(residual, this->solution_np, this->rhs_vector, velocity_np);

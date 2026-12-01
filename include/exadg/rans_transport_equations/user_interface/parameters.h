@@ -96,6 +96,10 @@ public:
   // Newton solver: halve the increment until the residual norm decreases (line search)
   bool newton_damping;
 
+  // Newton solver: largest change of a logarithmic transport variable (ln k, ln omega) per Newton
+  // iteration; a larger increment is scaled down (step length = this value / max |d ln phi|). 0: off
+  double newton_solver_max_increment_ln;
+
   // debug build only: Newton diagnostics in the log (residual parts, |r| / |Q| per iteration,
   // Jacobian check, growth ratios, wall layer of the enriched variables). Off: no extra cost.
   bool newton_diagnostics;

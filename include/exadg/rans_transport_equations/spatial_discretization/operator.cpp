@@ -430,6 +430,15 @@ Operator<dim, Number>::set_eddy_viscosity_wall_law(VectorType const & eddy_visco
 
 template<int dim, typename Number>
 void
+Operator<dim, Number>::set_solution_previous_step(BlockVectorType const & solution_previous_step) const
+{
+  AssertThrow(turbulence_source_kernel != nullptr,
+              dealii::ExcMessage("set_solution_previous_step: no turbulence source terms."));
+  turbulence_source_kernel->set_solution_previous_step_ptr(solution_previous_step);
+}
+
+template<int dim, typename Number>
+void
 Operator<dim, Number>::set_tke_production_from_wall_law(
   VectorType const & tke_production_from_wall_law,
   VectorType const & wall_cell_indicator) const
