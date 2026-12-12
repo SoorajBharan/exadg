@@ -82,6 +82,9 @@ public:
   void
   interpolate_after_coarsening_and_refinement() final;
 
+  void
+  initialize_vec_convective_term(VectorType const & velocity_0);
+
 private:
   void
   allocate_vectors() final;

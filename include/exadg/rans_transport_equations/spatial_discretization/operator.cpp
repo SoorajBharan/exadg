@@ -249,6 +249,13 @@ Operator<dim, Number>::setup_operators_additional()
                                    turbulence_source_kernel_data,
                                    this->get_quad_index());
 
+  if(rans_param.use_analytical_velocity)
+  {
+    AssertThrow(this->field_functions->velocity != nullptr,
+                dealii::ExcMessage("use_analytical_velocity: set field_functions->velocity."));
+    turbulence_source_kernel->set_analytical_velocity(this->field_functions->velocity);
+  }
+
   turbulence_source_operator.initialize(*this->matrix_free,
                                         turbulence_source_operator_data,
                                         turbulence_source_kernel);

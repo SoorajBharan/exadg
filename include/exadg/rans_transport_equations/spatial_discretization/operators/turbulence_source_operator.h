@@ -23,6 +23,7 @@
 #define INCLUDE_EXADG_RANS_TRANSPORT_EQUATIONS_SPATIAL_DISCRETIZATION_OPERATORS_TURBULENCE_SOURCE_OPERATOR
 
 #include <deal.II/base/aligned_vector.h>
+#include <deal.II/base/function.h>
 #include <deal.II/base/array_view.h>
 #include <deal.II/base/vectorization.h>
 #include <deal.II/lac/la_parallel_block_vector.h>
@@ -266,7 +267,7 @@ public:
   {
     MappingFlags flags;
 
-    flags.cells       = dealii::update_JxW_values | dealii::update_gradients;
+    flags.cells       = dealii::update_JxW_values | dealii::update_gradients | dealii::update_quadrature_points;
     flags.inner_faces = dealii::update_JxW_values | dealii::update_gradients |
       dealii::update_normal_vectors;
     flags.boundary_faces = dealii::update_JxW_values | dealii::update_gradients |
@@ -458,6 +459,12 @@ public:
   }
 
   void
+  set_analytical_velocity(std::shared_ptr<dealii::Function<dim>> const & velocity_in)
+  {
+    analytical_velocity = velocity_in;
+  }
+
+  void
   reinit_cell(unsigned int const cell) const
   {
     integrator_velocity->reinit(cell);
@@ -526,6 +533,23 @@ public:
               for(unsigned int j = 0; j < dim; ++j)
                 velocity_gradient[i][j][v] =
                   integrator_gradient_enriched[i * dim + j]->get_value(q)[v];
+      }
+
+      if(analytical_velocity != nullptr)
+      {
+        dealii::Point<dim, scalar> const point = integrator_velocity->quadrature_point(q);
+        for(unsigned int v = 0; v < scalar::size(); ++v)
+        {
+          dealii::Point<dim> point_lane;
+          for(unsigned int d = 0; d < dim; ++d)
+            point_lane[d] = point[d][v];
+          for(unsigned int i = 0; i < dim; ++i)
+          {
+            dealii::Tensor<1, dim> const gradient = analytical_velocity->gradient(point_lane, i);
+            for(unsigned int j = 0; j < dim; ++j)
+              velocity_gradient[i][j][v] = gradient[j];
+          }
+        }
       }
 
       // wall-law fields at q (0 if not set; only used if the field is set)
@@ -1855,6 +1879,8 @@ private:
   VectorType const *                           velocity_gradient_indicator = nullptr;
   std::vector<std::shared_ptr<IntegratorCell>> integrator_gradient_enriched;
   std::shared_ptr<IntegratorCell>              integrator_gradient_indicator;
+
+  std::shared_ptr<dealii::Function<dim>> analytical_velocity;
 
   // face integrators, side 0: interior side, side 1: exterior side
   std::array<std::shared_ptr<IntegratorFaceVelocity>, 2>      face_integrator_velocity;

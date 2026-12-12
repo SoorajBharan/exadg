@@ -117,6 +117,10 @@ public:
   // CellDirichlet boundary condition: penalty lambda = cell_dirichlet_penalty_factor / dt
   // (BDF time step). Large values impose u = g (L2 projection) in the marked cells.
   double cell_dirichlet_penalty_factor;
+
+  bool use_analytical_velocity;
+
+  bool use_analytical_eddy_viscosity;
 };
 
 } // namespace RANS

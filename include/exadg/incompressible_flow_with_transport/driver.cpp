@@ -28,6 +28,8 @@
 #include <exadg/rans_transport_equations/time_integration/create_time_integrator.h>
 #include <exadg/utilities/print_solver_results.h>
 #include <exadg/operators/adaptive_mesh_refinement.h>
+#include <memory>
+#include "exadg/convection_diffusion/user_interface/enum_types.h"
 #include "exadg/incompressible_navier_stokes/user_interface/enum_types.h"
 
 namespace ExaDG
@@ -400,9 +402,15 @@ Driver<dim, Number>::setup()
     scalar_time_integrator[i]->setup(
       get_scalar_application(i)->get_parameters().restarted_simulation);
 
-    AssertThrow(get_scalar_application(i)->get_parameters().analytical_velocity_field == false,
-                dealii::ExcMessage(
-                  "An analytical velocity field can not be used for this coupled solver."));
+    if(application->fluid->get_parameters().solver_type == IncNS::SolverType::Unsteady and get_scalar_application(i)->get_parameters().temporal_discretization == ConvDiff::TemporalDiscretization::BDF and get_scalar_application(i)->get_parameters().analytical_velocity_field == false)
+    {
+      std::shared_ptr<ConvDiff::TimeIntBDF<dim, Number>> time_int_scalar = std::dynamic_pointer_cast<ConvDiff::TimeIntBDF<dim, Number>>(scalar_time_integrator[i]);
+      time_int_scalar->initialize_vec_convective_term(fluid_time_integrator->get_velocity());
+    }
+
+    bool const analytical_velocity_allowed = rans_enabled and i == rans_scalar_index and application->rans->get_parameters().use_analytical_velocity;
+    AssertThrow(get_scalar_application(i)->get_parameters().analytical_velocity_field == false or analytical_velocity_allowed,
+                dealii::ExcMessage("An analytical velocity field can not be used for this coupled solver."));
   }
 
   // enrichment of RANS variables: initial psi and block inverse mass (with the initial u_tau);

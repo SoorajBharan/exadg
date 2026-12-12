@@ -41,7 +41,9 @@ Parameters::Parameters()
     newton_damping(false),
     newton_solver_max_increment_ln(0.0),
     newton_diagnostics(true),
-    cell_dirichlet_penalty_factor(1.0e6)
+    cell_dirichlet_penalty_factor(1.0e6),
+    use_analytical_velocity(false),
+    use_analytical_eddy_viscosity(false)
 {
 }
 
@@ -106,6 +108,10 @@ Parameters::check() const
   // CELL DIRICHLET
   AssertThrow(cell_dirichlet_penalty_factor > 0.0,
               dealii::ExcMessage("cell_dirichlet_penalty_factor must be positive."));
+
+  if(use_analytical_velocity)
+    AssertThrow(analytical_velocity_field and store_analytical_velocity_in_dof_vector,
+                dealii::ExcMessage("exact_velocity_for_rans needs analytical_velocity_field = true."));
 }
 
 void
@@ -124,6 +130,9 @@ Parameters::print_parameters_after_spatial_discretization(
     print_parameter(pcout, "Treatment of dissipation term", treatment_of_dissipation);
     print_parameter(pcout, "Treatment of cross-diffusion term", treatment_of_cross_diffusion);
     print_parameter(pcout, "Treatment of square gradient term", treatment_of_square_gradient);
+
+    print_parameter(pcout, "Exact velocity for RANS (test)", use_analytical_velocity);
+    print_parameter(pcout, "Exact eddy viscosity for fluid (test)", use_analytical_eddy_viscosity);
   }
 }
 

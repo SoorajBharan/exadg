@@ -26,6 +26,7 @@
 #include <exadg/time_integration/push_back_vectors.h>
 #include <exadg/time_integration/time_step_calculation.h>
 #include <exadg/utilities/print_solver_results.h>
+#include "exadg/convection_diffusion/user_interface/enum_types.h"
 
 namespace ExaDG
 {
@@ -323,6 +324,27 @@ TimeIntBDF<dim, Number>::initialize_vec_convective_term()
                                                this->get_previous_time(i));
       }
     }
+  }
+}
+
+template<int dim, typename Number>
+void
+TimeIntBDF<dim, Number>::initialize_vec_convective_term(VectorType const & velocity_0)
+{
+  if(param.convective_problem() and
+     param.treatment_of_convective_term == TreatmentOfConvectiveTerm::Explicit and
+     param.get_type_velocity_field() == TypeVelocityField::DoFVector and
+     param.ale_formulation == false and
+     param.restarted_simulation == false)
+  {
+    VectorType velocity;
+    pde_operator->initialize_dof_vector_velocity(velocity);
+    velocity = velocity_0;
+
+    pde_operator->evaluate_convective_term(vec_convective_term[0],
+                                           solution[0],
+                                           this->get_time(),
+                                           &velocity);
   }
 }
 
