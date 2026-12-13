@@ -950,7 +950,20 @@ Driver<dim, Number>::communicate_eddy_viscosity_to_fluid() const
   // fluid solver. Nothing else of the turbulence model is needed by the fluid solver.
   if(rans_enabled)
   {
-    rans_time_integrator->extrapolate_solution(rans_solution_extrapolated);
+    if(application->rans->get_parameters().use_analytical_eddy_viscosity)
+    {
+      // decoupled test (RANS::Parameters::use_analytical_eddy_viscosity): the exact RANS variables
+      // at t_{n+1} (field_functions->initial_solution of the RANS scalar) instead of the
+      // extrapolated RANS solution; the nodal interpolation below is the same as in the coupled case
+      AssertThrow(application->fluid->get_parameters().solver_type == IncNS::SolverType::Unsteady,
+                  dealii::ExcMessage("use_analytical_eddy_viscosity needs the unsteady fluid solver."));
+      rans_operator->prescribe_initial_conditions(rans_solution_extrapolated,
+                                                  fluid_time_integrator->get_next_time());
+    }
+    else
+    {
+      rans_time_integrator->extrapolate_solution(rans_solution_extrapolated);
+    }
 
     // The stored nodal eddy viscosity of the RANS scalar is only used for this coupling and
     // postprocessing. The RANS time integrator recomputes it from Q^n in its own time step.
