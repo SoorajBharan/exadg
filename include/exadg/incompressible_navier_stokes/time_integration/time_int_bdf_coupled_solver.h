@@ -171,6 +171,8 @@ private:
   double scaling_factor_continuity;
   double characteristic_element_length;
 
+  unsigned int time_steps_since_preconditioner_update = 0;
+
   /*
    * Wall enrichment
    */

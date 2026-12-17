@@ -263,6 +263,8 @@ protected:
   std::shared_ptr<TimerTree> timer_tree;
   bool                       is_test;
 
+  mutable bool rebuild_preconditioner_after_restart = false;
+
 private:
   /*
    * Write restart data.

@@ -218,6 +218,8 @@ TimeIntBase::write_restart() const
 
     do_write_restart(restart_filename(restart_data.filename, mpi_comm));
 
+    rebuild_preconditioner_after_restart = true;
+
     pcout << std::endl << " ... done!" << std::endl << print_horizontal_line() << std::endl;
 
     timer_tree->insert({"Timeloop", "Write restart"}, timer_restart.wall_time());
@@ -237,6 +239,8 @@ TimeIntBase::read_restart()
   AssertThrow(in, dealii::ExcMessage("File " + filename + " does not exist."));
 
   do_read_restart(in);
+
+  rebuild_preconditioner_after_restart = true;
 
   pcout << std::endl
         << " ... done!" << std::endl

@@ -370,13 +370,15 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
            (residual_norm_initial > 0.0 and norm / residual_norm_initial <= newton_data.rel_tol);
   };
 
-  // Eq. 43: update the preconditioner in the first time step or after
-  // preconditioner_update_max_time_steps time steps
+  // update the preconditioner in the first time step or after
+  // preconditioner_update_max_time_steps time steps; in addition in the first time step after a
+  // restart file has been written or read (same time steps in restarted and uninterrupted runs)
   ++time_steps_since_preconditioner_update;
   bool update_preconditioner =
     param.update_preconditioner and
     (not preconditioner_updated or
-     time_steps_since_preconditioner_update > param.preconditioner_update_max_time_steps);
+     time_steps_since_preconditioner_update > param.preconditioner_update_max_time_steps or
+     this->rebuild_preconditioner_after_restart);
 
   unsigned int n_iter_newton = 0, n_iter_linear = 0;
   double       increment_norm_previous = 0.0;
@@ -406,6 +408,7 @@ TimeIntBDFNewton<dim, Number>::do_timestep_solve()
     {
       preconditioner_updated                 = true;
       time_steps_since_preconditioner_update = 0;
+      this->rebuild_preconditioner_after_restart = false;
     }
 
     double step_length = 1.0;
