@@ -202,7 +202,7 @@ TimeIntBase::write_restart() const
 {
   double const wall_time = global_timer.wall_time();
 
-  if(restart_data.do_restart(wall_time, time - start_time, time_step_number, time_step_number == 2))
+  if(restart_data.do_restart(wall_time, time - start_time, time_step_number, time_step_number == 2) or finished())
   {
     dealii::Timer timer_restart;
     timer_restart.restart();
