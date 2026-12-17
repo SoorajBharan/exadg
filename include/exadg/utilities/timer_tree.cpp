@@ -208,6 +208,35 @@ TimerTree::get_max_level() const
   return max_level;
 }
 
+double
+TimerTree::get_wall_time(std::vector<std::string> const & ids) const
+{
+  // the first ID has to be the ID of this tree
+  if(ids.empty() or ids[0] != this->id)
+    return 0.0;
+
+  // entry reached: return its own wall time (0 if no time has been inserted)
+  if(ids.size() == 1)
+  {
+    if(data.get() == nullptr)
+      return 0.0;
+    else
+      return data->wall_time;
+  }
+
+  // go deeper: search the sub-tree with the next ID
+  std::vector<std::string> const remaining_id = erase_first(ids);
+
+  double wall_time = 0.0;
+  for(auto it = sub_trees.begin(); it != sub_trees.end(); ++it)
+  {
+    if((*it)->id == remaining_id[0])
+      wall_time += (*it)->get_wall_time(remaining_id);
+  }
+
+  return wall_time;
+}
+
 void
 TimerTree::copy_from(std::shared_ptr<TimerTree> other)
 {

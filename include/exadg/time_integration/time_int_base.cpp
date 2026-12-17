@@ -204,6 +204,9 @@ TimeIntBase::write_restart() const
 
   if(restart_data.do_restart(wall_time, time - start_time, time_step_number, time_step_number == 2))
   {
+    dealii::Timer timer_restart;
+    timer_restart.restart();
+
     pcout << std::endl
           << print_horizontal_line() << std::endl
           << std::endl
@@ -216,6 +219,8 @@ TimeIntBase::write_restart() const
     do_write_restart(restart_filename(restart_data.filename, mpi_comm));
 
     pcout << std::endl << " ... done!" << std::endl << print_horizontal_line() << std::endl;
+
+    timer_tree->insert({"Timeloop", "Write restart"}, timer_restart.wall_time());
   }
 }
 

@@ -94,6 +94,14 @@ public:
   unsigned int
   get_max_level() const;
 
+  /**
+   * Returns the wall time of the entry with the given IDs (e.g. {"Timeloop", "Postprocessing"}) on
+   * this MPI process, summed over all insertions. The first ID has to be the ID of this tree.
+   * Returns 0 if the entry does not exist or has no wall time.
+   */
+  double
+  get_wall_time(std::vector<std::string> const & ids) const;
+
 private:
   /**
    * This function "copies" a tree, meaning that only the ID is copied, while

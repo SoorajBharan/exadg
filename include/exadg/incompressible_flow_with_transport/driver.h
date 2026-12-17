@@ -68,7 +68,8 @@ public:
   solve() const;
 
   void
-  print_performance_results(double const total_time) const;
+  print_performance_results(double const total_time,
+                            bool const exclude_output_from_timer = false) const;
 
 private:
   using VectorType      = dealii::LinearAlgebra::distributed::Vector<Number>;

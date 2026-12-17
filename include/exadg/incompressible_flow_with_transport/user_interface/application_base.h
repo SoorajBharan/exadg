@@ -23,6 +23,7 @@
 #define INCLUDE_EXADG_INCOMPRESSIBLE_FLOW_WITH_TRANSPORT_USER_INTERFACE_APPLICATION_BASE_H_
 
 // deal.II
+#include <deal.II/base/timer.h>
 #include <deal.II/grid/grid_generator.h>
 #include <deal.II/grid/manifold_lib.h>
 #include <deal.II/grid/tria_description.h>
@@ -99,7 +100,13 @@ public:
 
     set_parameters();
     param.check(pcout);
+
+    dealii::Timer timer_print;
+    timer_print.restart();
+
     param.print(pcout, "List of parameters:");
+
+    parameter_print_wall_time = timer_print.wall_time();
 
     // grid
     grid = std::make_shared<Grid<dim>>();
@@ -137,6 +144,12 @@ public:
     return field_functions;
   }
 
+  double 
+  get_parameter_print_wall_time() const
+  {
+    return parameter_print_wall_time;
+  }
+
   // Analytical mesh motion
   virtual std::shared_ptr<dealii::Function<dim>>
   create_mesh_movement_function()
@@ -168,6 +181,8 @@ protected:
   std::string parameter_file;
 
   OutputParameters output_parameters;
+
+  double parameter_print_wall_time = 0.0;
 
 private:
   virtual void
@@ -244,8 +259,13 @@ public:
     set_parameters();
     parameters.check();
 
+    dealii::Timer timer_print;
+    timer_print.start();
+
     parameters.print(this->pcout,
                      "List of parameters for quantity " + subsection_names.back() + ":");
+
+    parameter_print_wall_time = timer_print.wall_time();
 
     // boundary conditions
     create_boundary_descriptor();
@@ -276,6 +296,12 @@ public:
   get_field_functions() const
   {
     return field_functions;
+  }
+
+  double 
+  get_parameter_print_wall_time() const
+  {
+    return parameter_print_wall_time;
   }
 
 protected:
@@ -317,6 +343,8 @@ protected:
   std::string parameter_file;
 
   OutputParameters output_parameters;
+
+  double parameter_print_wall_time = 0.0;
 
 private:
   virtual void

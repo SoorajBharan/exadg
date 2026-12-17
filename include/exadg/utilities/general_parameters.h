@@ -58,6 +58,11 @@ struct GeneralParameters
                         "Set to true if the program is run as a test.",
                         dealii::Patterns::Bool(),
                         false);
+      prm.add_parameter("ExcludeOutputFromTimer",
+                        exclude_output_from_timer,
+                        "Exclude output from the wall time used for throughput and costs.",
+                        dealii::Patterns::Bool(),
+                        false);
     }
     prm.leave_subsection();
   }
@@ -67,6 +72,8 @@ struct GeneralParameters
   unsigned int dim = 2;
 
   bool is_test = false;
+
+  bool exclude_output_from_timer = false;
 };
 
 } // namespace ExaDG

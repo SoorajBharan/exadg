@@ -1137,7 +1137,8 @@ Driver<dim, Number>::solve() const
 
 template<int dim, typename Number>
 void
-Driver<dim, Number>::print_performance_results(double const total_time) const
+Driver<dim, Number>::print_performance_results(double const total_time,
+                                               bool const exclude_output_from_timer) const
 {
   this->pcout << std::endl
               << "_________________________________________________________________________________"
@@ -1234,10 +1235,53 @@ Driver<dim, Number>::print_performance_results(double const total_time) const
     dealii::Utilities::MPI::min_max_avg(total_time, mpi_comm);
   double const overall_time_avg = overall_time_data.avg;
 
-  print_throughput_unsteady(pcout, DoFs, overall_time_avg, N_time_steps, N_mpi_processes);
+  // wall time used for throughput and costs: total, or total without output (this process)
+  double time_for_costs = total_time;
+
+  if(exclude_output_from_timer)
+  {
+    // output: printing the parameters, postprocessing and writing restart files of the fluid and
+    // of all scalars (including RANS)
+    double output_time = application->fluid->get_parameter_print_wall_time();
+
+    if(application->fluid->get_parameters().solver_type == IncNS::SolverType::Unsteady)
+    {
+      output_time +=
+        fluid_time_integrator->get_timings()->get_wall_time({"Timeloop", "Postprocessing"});
+      output_time +=
+        fluid_time_integrator->get_timings()->get_wall_time({"Timeloop", "Write restart"});
+    }
+
+    for(unsigned int i = 0; i < get_number_of_scalar_applications(); ++i)
+    {
+      output_time += get_scalar_application(i)->get_parameter_print_wall_time();
+      output_time +=
+        scalar_time_integrator[i]->get_timings()->get_wall_time({"Timeloop", "Postprocessing"});
+      output_time +=
+        scalar_time_integrator[i]->get_timings()->get_wall_time({"Timeloop", "Write restart"});
+    }
+
+    time_for_costs = total_time - output_time;
+
+    double const output_time_avg =
+      dealii::Utilities::MPI::min_max_avg(output_time, mpi_comm).avg;
+
+    pcout << std::endl
+          << "Wall time without output (used for throughput and costs):" << std::endl
+          << "  Wall time (total)            = " << std::scientific << std::setprecision(2)
+          << overall_time_avg << " s" << std::endl
+          << "  Output                       = " << std::scientific << std::setprecision(2)
+          << output_time_avg << " s" << std::endl
+          << "  Wall time (output excluded)  = " << std::scientific << std::setprecision(2)
+          << overall_time_avg - output_time_avg << " s" << std::endl;
+  }
+
+  double const time_for_costs_avg = dealii::Utilities::MPI::min_max_avg(time_for_costs, mpi_comm).avg;
+
+  print_throughput_unsteady(pcout, DoFs, time_for_costs_avg, N_time_steps, N_mpi_processes);
 
   // computational costs in CPUh
-  print_costs(pcout, overall_time_avg, N_mpi_processes);
+  print_costs(pcout, time_for_costs_avg, N_mpi_processes);
 
   this->pcout << "_________________________________________________________________________________"
               << std::endl

@@ -58,7 +58,10 @@ create_input_file(std::string const & input_file)
 
 template<int dim, typename Number>
 void
-run(std::string const & input_file, MPI_Comm const & mpi_comm, bool const is_test)
+run(std::string const & input_file,
+    MPI_Comm const & mpi_comm,
+    bool const is_test,
+    bool const exclude_output_from_timer)
 {
   dealii::Timer timer;
   timer.restart();
@@ -74,7 +77,7 @@ run(std::string const & input_file, MPI_Comm const & mpi_comm, bool const is_tes
   driver->solve();
 
   if(not(is_test))
-    driver->print_performance_results(timer.wall_time());
+    driver->print_performance_results(timer.wall_time(), exclude_output_from_timer);
 }
 } // namespace ExaDG
 
@@ -117,22 +120,22 @@ main(int argc, char ** argv)
   // run the simulation
   if(general.dim == 2 and general.precision == "float")
   {
-    ExaDG::run<2, float>(input_file, mpi_comm, general.is_test);
+    ExaDG::run<2, float>(input_file, mpi_comm, general.is_test, general.exclude_output_from_timer);
   }
   else if(general.dim == 2 and general.precision == "double")
   {
-    ExaDG::run<2, double>(input_file, mpi_comm, general.is_test);
+    ExaDG::run<2, double>(input_file, mpi_comm, general.is_test, general.exclude_output_from_timer);
   }
   else if(general.dim == 3 and general.precision == "float")
   {
-    ExaDG::run<3, float>(input_file, mpi_comm, general.is_test);
+    ExaDG::run<3, float>(input_file, mpi_comm, general.is_test, general.exclude_output_from_timer);
   }
   else if(general.dim == 3 and general.precision == "double")
   {
-    ExaDG::run<3, double>(input_file, mpi_comm, general.is_test);
+    ExaDG::run<3, double>(input_file, mpi_comm, general.is_test, general.exclude_output_from_timer);
   }
   else
-  {
+{
     AssertThrow(false,
                 dealii::ExcMessage("Only dim = 2|3 and precision=float|double implemented."));
   }
