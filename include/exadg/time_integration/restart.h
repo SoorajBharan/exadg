@@ -28,6 +28,33 @@
 
 // deal.II
 #include <deal.II/base/mpi.h>
+#include <deal.II/lac/la_parallel_block_vector.h>
+
+namespace dealii
+{
+namespace LinearAlgebra
+{
+namespace distributed
+{
+/*
+ * Restart: deal.II does not serialize LinearAlgebra::distributed::Vector (boost falls back to the
+ * empty serialize() of Subscriptor and writes nothing). Write/read the locally owned values. Valid for
+ * a restart with the same mesh and the same number of MPI processes (checked by the time integrator).
+ */
+template<class Archive, typename Number, typename MemorySpace>
+void
+serialize(Archive & archive, Vector<Number, MemorySpace> & vector, unsigned int const /*version*/)
+{
+  unsigned int n_locally_owned = vector.locally_owned_size();
+  archive & n_locally_owned;
+  AssertThrow(n_locally_owned == vector.locally_owned_size(),
+              dealii::ExcMessage("Restart: the number of locally owned entries has changed."));
+  for(unsigned int i = 0; i < n_locally_owned; ++i)
+    archive & vector.local_element(i);
+}
+} // namespace distributed
+} // namespace LinearAlgebra
+} // namespace dealii
 
 namespace ExaDG
 {

@@ -43,6 +43,7 @@ Parameters::Parameters()
     newton_diagnostics(true),
     cell_dirichlet_penalty_factor(1.0e6),
     use_analytical_velocity(false),
+    use_analytical_velocity_gradient(false),
     use_analytical_eddy_viscosity(false)
 {
 }
@@ -132,6 +133,7 @@ Parameters::print_parameters_after_spatial_discretization(
     print_parameter(pcout, "Treatment of square gradient term", treatment_of_square_gradient);
 
     print_parameter(pcout, "Exact velocity for RANS (test)", use_analytical_velocity);
+    print_parameter(pcout, "Exact velocity gradient in RANS terms (test)", use_analytical_velocity_gradient);
     print_parameter(pcout, "Exact eddy viscosity for fluid (test)", use_analytical_eddy_viscosity);
   }
 }

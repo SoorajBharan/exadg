@@ -249,7 +249,7 @@ Operator<dim, Number>::setup_operators_additional()
                                    turbulence_source_kernel_data,
                                    this->get_quad_index());
 
-  if(rans_param.use_analytical_velocity)
+  if(rans_param.use_analytical_velocity or rans_param.use_analytical_velocity_gradient)
   {
     AssertThrow(this->field_functions->velocity != nullptr,
                 dealii::ExcMessage("use_analytical_velocity: set field_functions->velocity."));

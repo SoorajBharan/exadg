@@ -120,6 +120,8 @@ public:
 
   bool use_analytical_velocity;
 
+  bool use_analytical_velocity_gradient;
+
   bool use_analytical_eddy_viscosity;
 };
 
